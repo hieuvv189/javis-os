@@ -72,7 +72,7 @@ check("đề xuất, Auto, mandate, rỗng: không", all(req(s) == 0 for s in (
 check("việc của nhóm khác: không", req("msg:s1:10", team_id="t2") == 0)
 check("không có việc: không", TR.TeamRunner._owner_request(runner, team, None) == 0)
 
-turn = turn_context.make("team", chat_id="t1", owner_request=req("leader:tu_owner#op0"))
+turn = dict(turn_context.make("team", chat_id="t1"), owner_request=req("leader:tu_owner#op0"))
 check("lượt nhóm có owner_request: owner_turn nhận", SU.owner_turn(turn) and turn["la_chu"] is False)
 check("lượt nhóm không có: owner_turn từ chối", not SU.owner_turn(turn_context.make("team", chat_id="t1")))
 

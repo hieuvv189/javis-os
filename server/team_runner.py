@@ -3045,9 +3045,11 @@ class TeamRunner:
             if req.get("tool_turn") and req.get("work_mode") != team_gate.FULL and self.approvals is not None:
                 gate = team_gate.open_gate(self.approvals, team_id, task_id or "", step_id or "")
                 req["team_gate"] = gate.gate_id
-                ctx_tok = turn_context.bind(turn_context.make("team", chat_id=team_id, team_gate=gate.gate_id,
-                                                              provider=prep["engine"],
-                                                              owner_request=req.get("owner_request") or 0))
+                gated_turn = turn_context.make("team", chat_id=team_id, team_gate=gate.gate_id, provider=prep["engine"])
+                # Plain field outside turn_context.py (that file is pinned byte for byte): the host-traced owner
+                # message behind this step, read by self_upgrade.owner_turn.
+                gated_turn["owner_request"] = int(req.get("owner_request") or 0)
+                ctx_tok = turn_context.bind(gated_turn)
             try:
                 limit = self.turn_timeout if role in REPLY_ROLES else self.step_timeout
                 async with contextlib.AsyncExitStack() as held:

@@ -70,7 +70,10 @@ def _c(vi: str, en: str) -> str:
 def owner_turn(turn: Optional[dict]) -> bool:
     """A turn the owner started: the owner's own surface, background work the owner set up, or a team step whose job
     the host traced back to a message the owner wrote in that team (`owner_request`, set by the team runner). No turn
-    at all (loops, Auto's wake-ups, engines that cannot carry the key) is nobody, never the owner."""
+    at all (loops, Auto's wake-ups, engines that cannot carry the key) is nobody, never the owner.
+
+    `owner_request` is a plain turn field the host adds next to the turn_context.make keys (that module is pinned byte
+    for byte): the id of the owner's team message the step works for, 0 or absent elsewhere. Never from model output."""
     t = turn or {}
     if not t:
         return False

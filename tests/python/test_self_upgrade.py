@@ -70,9 +70,10 @@ check("bước việc nhóm không lần được về tin của chủ: không",
       and not SU.owner_turn({"kenh": "team", "owner_request": "x"}))
 check("owner_request chỉ có nghĩa trong lượt nhóm", not SU.owner_turn({"kenh": "zalo", "owner_request": 5})
       and not SU.owner_turn({"kenh": "pulse", "owner_request": 5}))
-check("turn_context.make mang owner_request, mặc định 0",
-      turn_context.make("team", chat_id="t1", owner_request=9)["owner_request"] == 9
-      and turn_context.make("team")["owner_request"] == 0 and turn_context.make("team")["la_chu"] is False)
+check("owner_request đi qua bind/current như trường thường, la_chu vẫn False",
+      (lambda tok: (turn_context.current() or {}).get("owner_request") == 9
+       and (turn_context.current() or {}).get("la_chu") is False and (turn_context.reset(tok) or True))(
+          turn_context.bind(dict(turn_context.make("team", chat_id="t1"), owner_request=9))))
 
 # ═════ được sửa gì ═════
 for p, kind in (("agents/lan.md", "agent"), ("skills/viet-email/SKILL.md", "skill"), ("workflows/bao-cao.md", "workflow"),
