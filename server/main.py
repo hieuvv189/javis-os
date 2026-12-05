@@ -33446,7 +33446,7 @@ async def chatbots_create(name: str = Form(...), agent_slug: str = Form(...),
                           group_typing: str = Form(""), bell_gap_min: str = Form(""),
                           escalate_private: str = Form(""),
                           quiet_wait_s: str = Form(""), quota_fallback: str = Form(""),
-                          reply_delay_s: str = Form("")):
+                          reply_delay_s: str = Form(""), tool_allowlist: str = Form("")):
     # Bot sống TRONG một brain: Agent nó dùng và tài liệu nó đọc là cùng một chỗ. Nhận cả hai
     # tên tham số và tự bù cho nhau, nên người gọi chỉ cần gửi một cái.
     br = (brain or agent_brain or "").strip()
@@ -33460,6 +33460,9 @@ async def chatbots_create(name: str = Form(...), agent_slug: str = Form(...),
         "icon": icon, "token": token, "bot_username": bot_username, "handoff_to": handoff_to,
         "nguon_tra_loi": nguon_tra_loi, "muc_quyen": muc_quyen, "xac_nhan_rui_ro": ack,
         "channel": channel,
+        # Giới hạn công cụ (bot_tool_scope): tên công cụ cách nhau bằng dấu phẩy, hoặc một mảng JSON.
+        # Rỗng = KHÔNG giới hạn, như mọi bot trước nay. Tên không hợp lệ thì từ chối cả việc tạo.
+        "tool_allowlist": tool_allowlist,
         # Tài khoản kênh (0.61.0): chọn tài khoản có sẵn ở tab Tài khoản bot, hoặc dán token mới (ở trên).
         "account_ids": account_ids, "account_label": account_label,
         # Nhóm khai được NGAY LÚC TẠO. Bản trước chỉ cho khai ở form Sửa, nên đường đi tự nhiên

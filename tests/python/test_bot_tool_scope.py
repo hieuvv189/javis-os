@@ -95,11 +95,53 @@ class ScopeTests(unittest.TestCase):
         ok, error = store.update_bot(scoped, {'tool_allowlist': [TOOL]})
         self.assertTrue(ok, error)
         self.assertEqual(store.get_bot(scoped)['tool_allowlist'], [TOOL])
-        for invalid in (None, ['*'], 'all'):
+        # A bare name in a string is a legitimate one-name scope since the form posts strings
+        # (`from_setting`), so what has to stay refused is a pattern, a null and an escape tool.
+        for invalid in (None, ['*'], '*', 'javis_run_tool'):
             self.assertIsNone(store.create_bot(dict(base, tool_allowlist=invalid))[0])
             self.assertFalse(store.update_bot(scoped, {'name': 'changed', 'tool_allowlist': invalid})[0])
             self.assertEqual(store.get_bot(scoped)['name'], 'Scoped')
         self.assertNotIn('tool_allowlist', store.get_bot(legacy))
+
+    def test_form_strings_set_and_clear_the_scope(self):
+        """The bot form and `POST /chatbots*` send strings, never lists: `dict(await request.form())`
+        gives str for every field. A list-only setter means the only working way to scope a bot is
+        hand-editing the store, and the 400 it answers throws away the whole patch - the name and the
+        level the owner was saving with it."""
+        import chatbot_store as store
+        self.assertEqual(scope.from_setting(f'[" {TOOL} "]'.replace(' ', '')), (TOOL,))
+        self.assertEqual(scope.from_setting(f'{TOOL}, other_lookup'), (TOOL, 'other_lookup'))
+        self.assertEqual(scope.from_setting('[]'), ())
+        for blank in ('', '   '):
+            self.assertIsNone(scope.from_setting(blank), blank)
+        # An explicit null is NOT a blank form field; it stays invalid, as it is for `validate`.
+        for bad in (None, 'javis_terminal', '["*"]', '[', '{\"a\": 1}'):
+            with self.assertRaises(ValueError, msg=bad):
+                scope.from_setting(bad)
+        bot, error = store.create_bot({'name': 'Form', 'agent_slug': 'test', 'brain': 'test',
+                                       'tool_allowlist': f'{TOOL}'})
+        self.assertFalse(error)
+        self.assertEqual(store.get_bot(bot)['tool_allowlist'], [TOOL])
+        self.assertTrue(store.update_bot(bot, {'tool_allowlist': f'["{TOOL}", "other_lookup"]'})[0])
+        self.assertEqual(store.get_bot(bot)['tool_allowlist'], [TOOL, 'other_lookup'])
+        # A blank value CLEARS the scope: the inbox notice tells the owner to remove a scope the bot
+        # does not need, so there has to be a way to. Cleared means the field is GONE - an empty list
+        # is a real scope of zero tools.
+        self.assertTrue(store.update_bot(bot, {'name': 'Cleared', 'tool_allowlist': ''})[0])
+        self.assertNotIn('tool_allowlist', store.get_bot(bot))
+        self.assertEqual(store.get_bot(bot)['name'], 'Cleared')
+        unscoped, error = store.create_bot({'name': 'Blank', 'agent_slug': 'test', 'brain': 'test',
+                                            'tool_allowlist': ''})
+        self.assertFalse(error)
+        self.assertNotIn('tool_allowlist', store.get_bot(unscoped))
+
+    def test_the_create_route_takes_the_scope(self):
+        """`POST /chatbots` lists its fields one by one, so a field missing there can never be set
+        at creation."""
+        import inspect
+        import main
+        self.assertIn('tool_allowlist', inspect.signature(main.chatbots_create).parameters)
+        self.assertIn('tool_allowlist', __import__('chatbot_store')._PATCHABLE)
 
     def test_scope_needs_the_real_account_of_the_bot(self):
         bot = {'id': BOT, 'accounts': [ACCOUNT], 'tool_allowlist': [TOOL]}
@@ -265,6 +307,31 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 turns.reset(token)
         finally:
             ClaudeSDK.query = wrapped
+
+    async def test_engine_builds_never_stack_wrappers(self):
+        """`claude_engine` runs once per turn and several wrappers go on `ClaudeSDK.query`, each
+        wrapping the one before it. A wrapper that reads its mark only on the OUTERMOST function
+        stops recognising itself as soon as another wrapper lands on top, re-wraps on the next turn,
+        and the chain grows a pair of layers per turn for the life of the process."""
+        import claude_cli
+        from claude_sdk_engine import ClaudeSDK
+
+        def depth():
+            fn, n = ClaudeSDK.query, 0
+            while fn is not None and n < 100:
+                fn, n = getattr(fn, '__wrapped__', None), n + 1
+            return n
+
+        kwargs = dict(system_prompt='x', cwd=os.environ['BRAINS_DIR'], tag='chat:scope')
+        claude_cli.claude_engine(**kwargs)
+        settled = depth()
+        for _ in range(3):
+            claude_cli.claude_engine(**kwargs)
+        self.assertEqual(depth(), settled)
+        import claude_scope_guard
+        self.assertTrue(claude_scope_guard._da_boc(ClaudeSDK.query, claude_scope_guard._MARK))
+        import claude_exit_reason
+        self.assertTrue(claude_scope_guard._da_boc(ClaudeSDK.query, claude_exit_reason._MARK))
 
     async def test_plugin_handler_outside_scope_never_runs(self):
         import plugins_host

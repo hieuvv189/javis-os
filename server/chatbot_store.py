@@ -1106,11 +1106,12 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
     việc tạo.
     """
     import bot_tool_scope
+    allow_moi = None
     if "tool_allowlist" in data:
         # Checked before anything is written: a bot must never exist with a list the hub would
-        # later read as "no tools at all".
+        # later read as "no tools at all". `from_setting` also reads the form's string shape.
         try:
-            bot_tool_scope.validate(data["tool_allowlist"])
+            allow_moi = bot_tool_scope.from_setting(data["tool_allowlist"])
         except ValueError:
             return None, bot_tool_scope.invalid_message(data["tool_allowlist"])
     name = _clean_name(data.get("name"))
@@ -1210,9 +1211,10 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
             "created_at": _now(),
             "updated_at": _now(),
         }
-        if "tool_allowlist" in data:
+        if allow_moi is not None:
             # The store is JSON, so it keeps a list; the turn gets the validated tuple (bot_tool_scope.from_bot).
-            bot["tool_allowlist"] = list(bot_tool_scope.validate(data["tool_allowlist"]))
+            # A blank value leaves the field out entirely, which is the only shape that means unscoped.
+            bot["tool_allowlist"] = list(allow_moi)
         d["bots"].append(bot)
         _save(d)
     _nhan_brain_cho_tk(bot, account_ids_of(bot))
@@ -1263,11 +1265,12 @@ _PATCHABLE = ("name", "icon", "groups", "people", "audience", "reply_when", "han
 
 def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
     import bot_tool_scope
-    if "tool_allowlist" in patch:
+    allow_moi, allow_sua = None, "tool_allowlist" in patch
+    if allow_sua:
         # Same gate as create, and refused BEFORE the rest of the patch is applied, so one bad list
-        # cannot land a half-saved bot.
+        # cannot land a half-saved bot - nor make the form drop the name and level being saved with it.
         try:
-            bot_tool_scope.validate(patch["tool_allowlist"])
+            allow_moi = bot_tool_scope.from_setting(patch["tool_allowlist"])
         except ValueError:
             return False, bot_tool_scope.invalid_message(patch["tool_allowlist"])
     # Cùng rào với lúc tạo, và đây mới là đường hay đi hơn: bot sống nhiều tháng ở mức chỉ đọc
@@ -1320,7 +1323,13 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
                     continue
                 v = patch[k]
                 if k == "tool_allowlist":
-                    b[k] = list(bot_tool_scope.validate(v))
+                    # A blank value CLEARS the scope, and clearing means the field is gone: an empty
+                    # list is a real scope of zero tools, so leaving one behind would mute the bot
+                    # for good. Checked at the top of the function.
+                    if allow_moi is None:
+                        b.pop("tool_allowlist", None)
+                    else:
+                        b["tool_allowlist"] = list(allow_moi)
                 elif k == "name":
                     nv = _clean_name(v)
                     old_name = str(b.get("name") or "").strip()

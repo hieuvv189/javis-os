@@ -45,6 +45,28 @@ def validate(value):
     return tuple(sorted(set(value)))
 
 
+def from_setting(value):
+    """The bot form and `POST /chatbots*` carry strings, so the stored list has a text shape too:
+    a JSON array, or names separated by commas, semicolons or spaces. A BLANK value clears the
+    scope and returns None (unscoped); `"[]"` is a real scope of zero tools, not a blank one.
+    An explicit null stays invalid, exactly as for `validate`: the form sends "", never None, so a
+    None here is a caller mistake and closing the bot down to zero tools is the safe answer.
+    Raises ValueError like `validate`."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        if text.startswith('['):
+            import json
+            try:
+                value = json.loads(text)
+            except ValueError:
+                raise ValueError('invalid_tool_allowlist') from None
+        else:
+            value = [x for x in re.split(r'[,;\s]+', text) if x]
+    return validate(value)
+
+
 def invalid_message(value):
     """Owner-facing reason a list was rejected, naming refused tools when there are any."""
     import localefmt
@@ -57,6 +79,18 @@ def invalid_message(value):
             f"A scoped bot cannot hold: {joined}. These tools create work that runs later outside the "
             "bot's scope, or give the bot a shell.")
     return localefmt.chu("Danh sách công cụ không hợp lệ", "Invalid tool allowlist")
+
+
+# One inbox notice per bot and reason per process. `inbox.add` dedups too, but only after loading
+# the whole inbox under its lock, and these run on the event loop on every single turn in this state.
+_WARNED = set()
+
+
+def _warn_once(key) -> bool:
+    if key in _WARNED:
+        return False
+    _WARNED.add(key)
+    return True
 
 
 def _warn_no_scope(bot, account_id, account, channel):
@@ -78,6 +112,8 @@ def _warn_no_scope(bot, account_id, account, channel):
     else:
         why = 'not_linked'
         vi, en = "tài khoản nhận tin chưa gắn với bot này", "the receiving account is not linked to this bot"
+    if not _warn_once(f"{bot.get('id')}:{why}"):
+        return why
     name = str(bot.get('name') or bot.get('id'))
     try:
         import inbox
@@ -98,6 +134,8 @@ def _warn_invalid(bot):
     """A stored list that no longer validates (for example one saved before a tool was refused)
     closes the bot to zero tools; tell the owner which names to remove."""
     import localefmt
+    if not _warn_once(f"{bot.get('id')}:invalid"):
+        return
     name = str(bot.get('name') or bot.get('id'))
     try:
         import inbox
@@ -121,15 +159,19 @@ def from_bot(bot, account_id, channel):
     account = channel_accounts.get_account(account_id) if account_id else None
     valid = bool(account_id in chatbot_store.account_ids_of(bot)
                  and account and account.get('channel') == channel)
-    allowlist = None
+    allowlist, bad = None, False
     if 'tool_allowlist' in bot:
         try:
             allowlist = validate(bot['tool_allowlist'])
         except ValueError:
-            allowlist = ()
-            _warn_invalid(bot)
+            allowlist, bad = (), True
         if not valid:
             allowlist = ()
+        # ONE notice per turn even when both go wrong: the saved list is what the owner has to fix
+        # first, and two inbox items for one turn read like two separate faults.
+        if bad:
+            _warn_invalid(bot)
+        elif not valid:
             _warn_no_scope(bot, account_id, account, channel)
     return {'account_id': account_id if valid else '', 'bot_id': str(bot['id']),
             'tool_allowlist': allowlist}
@@ -174,11 +216,38 @@ def native_engine_blocked():
     return current() is not None
 
 
+def _warn_cli_engine():
+    """A refused engine means the customer gets NOTHING, every turn, and only the bot log says why.
+    The zero-tool cases raise an inbox notice; this one, which stops the bot completely, must too."""
+    import turn_context
+    turn = turn_context.current() or {}
+    bot_id = str(turn.get('bot_id') or '')
+    if not bot_id or not _warn_once(f"{bot_id}:cli_engine"):
+        return
+    import localefmt
+    try:
+        import inbox
+        inbox.add(localefmt.chu(
+            "Bot bị giới hạn công cụ nhưng engine đang dùng là engine CLI (Claude Code, Codex, Grok, "
+            "Antigravity), nên lượt trả lời bị từ chối và khách KHÔNG nhận được gì. Chọn một engine API "
+            "cho bot này ở trang Mô hình, hoặc bỏ giới hạn công cụ nếu bot không cần.",
+            "This bot is tool-scoped but the engine in use is a CLI engine (Claude Code, Codex, Grok, "
+            "Antigravity), so the reply was refused and the customer received nothing. Point this bot at "
+            "an API engine on the Models page, or remove the tool scope if the bot does not need it."),
+            kind='system', title=localefmt.chu("Bot giới hạn công cụ không trả lời được",
+                                               "A tool-scoped bot cannot reply"),
+            source='bot_tool_scope', dedup=f"bot_tool_scope:{bot_id}:cli_engine")
+    except Exception:
+        pass
+
+
 def native_refusal():
     """The one error event a scoped turn gets in place of a CLI engine run. One wording for all
     four CLI engines, so none of them drifts: Codex, Grok, Antigravity and Claude (the last through
-    claude_scope_guard, because its engine file is pinned)."""
+    claude_scope_guard, because its engine file is pinned). Also tells the owner once per bot,
+    because the customer sees nothing at all on such a turn."""
     import localefmt
+    _warn_cli_engine()
     return {"type": "error", "content": localefmt.chu(
         "Bot giới hạn công cụ cần engine API; engine CLI chưa có sandbox phù hợp.",
         "Scoped bots require an API engine until CLI sandbox confinement is available.")}
