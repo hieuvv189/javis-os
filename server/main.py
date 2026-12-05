@@ -29371,7 +29371,8 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
         # 0.429.0: jobs this turn creates (reminders, loops, Kanban) are stamped with the bot, so the Tasks page
         # shows them under the bot's assistant instead of Javis Core.
         # A plain string, so a hook reading the turn (a shallow copy) cannot edit it for the next reader.
-        _luot["bot_id"] = str(bot["id"])
+        import bot_tool_scope
+        _luot.update(bot_tool_scope.from_bot(bot, str((meta or {}).get("account_id") or ""), channel))
         if isinstance(bot.get("_bot_agent"), dict):
             # 2026-12-04: the partner picked for this chat in the inbox. The doc tools list THAT partner's documents.
             _luot["bot_partner"] = str((bot.get("agent") or {}).get("slug") or "")
@@ -33445,7 +33446,7 @@ async def chatbots_create(name: str = Form(...), agent_slug: str = Form(...),
                           group_typing: str = Form(""), bell_gap_min: str = Form(""),
                           escalate_private: str = Form(""),
                           quiet_wait_s: str = Form(""), quota_fallback: str = Form(""),
-                          reply_delay_s: str = Form("")):
+                          reply_delay_s: str = Form(""), tool_allowlist: str = Form("")):
     # Bot sống TRONG một brain: Agent nó dùng và tài liệu nó đọc là cùng một chỗ. Nhận cả hai
     # tên tham số và tự bù cho nhau, nên người gọi chỉ cần gửi một cái.
     br = (brain or agent_brain or "").strip()
@@ -33459,6 +33460,9 @@ async def chatbots_create(name: str = Form(...), agent_slug: str = Form(...),
         "icon": icon, "token": token, "bot_username": bot_username, "handoff_to": handoff_to,
         "nguon_tra_loi": nguon_tra_loi, "muc_quyen": muc_quyen, "xac_nhan_rui_ro": ack,
         "channel": channel,
+        # Tool scope (bot_tool_scope): tool names separated by commas, or a JSON array.
+        # Empty = no scope (unrestricted, like all bots before). Invalid names reject the whole create.
+        "tool_allowlist": tool_allowlist,
         # Tài khoản kênh (0.61.0): chọn tài khoản có sẵn ở tab Tài khoản bot, hoặc dán token mới (ở trên).
         "account_ids": account_ids, "account_label": account_label,
         # Nhóm khai được NGAY LÚC TẠO. Bản trước chỉ cho khai ở form Sửa, nên đường đi tự nhiên

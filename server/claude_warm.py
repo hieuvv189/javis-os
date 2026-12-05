@@ -400,6 +400,12 @@ async def cold_query(cli, prompt) -> AsyncIterator[dict]:
 async def query(cli, prompt, key: str) -> AsyncIterator[dict]:
     """One chat turn, on the conversation's warm `claude` when it has one that fits, else cold, keeping the process
     afterwards when the pool has room. Same events as `ClaudeSDK.query`."""
+    # A tool-scoped bot turn refuses this engine (claude_scope_guard). The warm path runs its own loop instead of
+    # `ClaudeSDK.query`, so it asks the guard itself rather than relying on that wrapper.
+    import claude_scope_guard
+    if claude_scope_guard.blocked():
+        yield claude_scope_guard.refusal()
+        return
     import tien_trinh_nen
     mark_background(cli, tien_trinh_nen.mark_for(getattr(cli, "tag", "")) or key)
     never = "no_key" if not key else ineligible_reason(cli) or ("" if cli.is_available() else "engine_unavailable")

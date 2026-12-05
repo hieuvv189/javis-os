@@ -1524,6 +1524,13 @@ def claude_engine(system_prompt=None, cwd=None, tag="chat", allowed_tools=None, 
     except Exception as e:  # noqa: BLE001 - the guard must never stop a turn
         print(f"[secret guard] Claude hook not installed: {type(e).__name__}: {e}", file=sys.stderr)
     try:
+        # A tool-scoped bot turn (bot_tool_scope) never runs on this engine: its native tools bypass the hub. The
+        # check lives in a wrapper because claude_sdk_engine.py is pinned byte for byte to the qualified source.
+        import claude_scope_guard
+        claude_scope_guard.install()
+    except Exception as e:  # noqa: BLE001 - reported, never a broken turn
+        print(f"[bot scope] Claude guard not installed: {type(e).__name__}: {e}", file=sys.stderr)
+    try:
         # 2026-11-12 (customer report): a `claude` that exits before answering names the reason it printed, in place
         # of the SDK's "Check stderr output for details".
         import claude_exit_reason
@@ -2359,6 +2366,12 @@ class CodexCLI:
         return args
 
     async def query(self, prompt: str) -> AsyncIterator[dict]:
+        # A tool-scoped bot turn (bot_tool_scope) never starts a CLI engine: its native tools
+        # (shell, files, web) never pass through the hub, so the scope could not hold them.
+        import bot_tool_scope
+        if bot_tool_scope.native_engine_blocked():
+            yield bot_tool_scope.native_refusal()
+            return
         if self.cli_path:
             import codex_steer
             if codex_steer.wanted(self):

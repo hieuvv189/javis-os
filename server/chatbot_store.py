@@ -1105,6 +1105,15 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
     với người thật ngay lập tức; đó phải là một cú bấm CÓ Ý THỨC, không phải tác dụng phụ của
     việc tạo.
     """
+    import bot_tool_scope
+    new_allowlist = None
+    if "tool_allowlist" in data:
+        # Checked before anything is written: a bot must never exist with a list the hub would
+        # later read as "no tools at all". `from_setting` also reads the form's string shape.
+        try:
+            new_allowlist = bot_tool_scope.from_setting(data["tool_allowlist"])
+        except ValueError:
+            return None, bot_tool_scope.invalid_message(data["tool_allowlist"])
     name = _clean_name(data.get("name"))
     if not name:
         return None, localefmt.chu("Thiếu tên bot", "Missing bot name")
@@ -1202,6 +1211,10 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
             "created_at": _now(),
             "updated_at": _now(),
         }
+        if new_allowlist is not None:
+            # The store is JSON, so it keeps a list; the turn gets the validated tuple (bot_tool_scope.from_bot).
+            # A blank value leaves the field out entirely, which is the only shape that means unscoped.
+            bot["tool_allowlist"] = list(new_allowlist)
         d["bots"].append(bot)
         _save(d)
     _nhan_brain_cho_tk(bot, account_ids_of(bot))
@@ -1243,7 +1256,7 @@ _PATCHABLE = ("name", "icon", "groups", "people", "audience", "reply_when", "han
               "nguon_tra_loi", "muc_quyen", "ngon_ngu", "account_ids", "reply_policy", "gio_truc",
               "nhuong_tay_phut", "ngoai_le", "nhan_ket_ban", "skip_labels", "blocked",
               "group_typing", "bell_gap_min", "escalate_private", "quiet_wait_s", "quota_fallback",
-              "reply_delay_s")
+              "reply_delay_s", "tool_allowlist")
 # `channel` CỐ Ý đứng ngoài danh sách trắng. Đổi kênh của một bot đã tạo là đổi sang một CON
 # BOT KHÁC: token khác, danh tính khác, khách khác, và cả đống id nhóm đang lưu lập tức vô
 # nghĩa. Cho sửa tại chỗ thì bản ghi còn nguyên tên và lịch sử của con cũ trong khi nó đã là
@@ -1251,6 +1264,15 @@ _PATCHABLE = ("name", "icon", "groups", "people", "audience", "reply_when", "han
 
 
 def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
+    import bot_tool_scope
+    new_allowlist, allowlist_patched = None, "tool_allowlist" in patch
+    if allowlist_patched:
+        # Same gate as create, and refused BEFORE the rest of the patch is applied, so one bad list
+        # cannot land a half-saved bot - nor make the form drop the name and level being saved with it.
+        try:
+            new_allowlist = bot_tool_scope.from_setting(patch["tool_allowlist"])
+        except ValueError:
+            return False, bot_tool_scope.invalid_message(patch["tool_allowlist"])
     # Cùng rào với lúc tạo, và đây mới là đường hay đi hơn: bot sống nhiều tháng ở mức chỉ đọc
     # rồi một hôm được nâng lên. Thiếu rào ở đây thì cả cái gate lúc tạo thành trang trí.
     if "muc_quyen" in patch and can_xac_nhan(patch.get("muc_quyen"), patch.get("xac_nhan_rui_ro")):
@@ -1300,7 +1322,15 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
                 if k not in patch:
                     continue
                 v = patch[k]
-                if k == "name":
+                if k == "tool_allowlist":
+                    # A blank value CLEARS the scope, and clearing means the field is gone: an empty
+                    # list is a real scope of zero tools, so leaving one behind would mute the bot
+                    # for good. Checked at the top of the function.
+                    if new_allowlist is None:
+                        b.pop("tool_allowlist", None)
+                    else:
+                        b["tool_allowlist"] = list(new_allowlist)
+                elif k == "name":
                     nv = _clean_name(v)
                     old_name = str(b.get("name") or "").strip()
                     # The bot form moves a bot to another partner with that partner's name (2026-12-04). The old name
