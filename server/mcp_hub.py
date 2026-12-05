@@ -612,7 +612,9 @@ def _outside_plugin_call(fn, call):
     async def _run(args):
         turn_ledger.mark_acted(str((turn_context.current() or {}).get("session_id") or ""))
         if once_ledger.current_job().startswith("team:"):
-            return await once_ledger.run(fn, args, call)
+            # The plugin host owns the inner full-action wrapper. Give that
+            # exact same-task wrapper one handoff, not general reentrancy.
+            return await once_ledger.run(fn, args or {}, call, delegate_to="plugin")
         return await call(args)
     return _run
 

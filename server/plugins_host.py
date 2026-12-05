@@ -1111,7 +1111,7 @@ def _make_call(tool: dict, ctx: PluginContext, mode: str):
         if min_mode == "full":
             # 0.238.0: an outside action (send, post, order) runs once per Kanban job, even when the job runs again.
             import once_ledger
-            result = await once_ledger.run(name, args or {}, run)
+            result = await once_ledger.run(name, args or {}, run, wrapper="plugin")
         else:
             result = await run(args)
         if min_mode != "readonly":

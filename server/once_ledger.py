@@ -26,6 +26,7 @@ riêng: sổ kia gắn với lease, trace và registry của một nhánh canary
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -65,6 +66,9 @@ _lock = threading.RLock()
 _db: Optional[sqlite3.Connection] = None
 _path: Optional[Path] = None
 _inflight: set = set()
+# One-use handoff between trusted wrappers, bound to the exact asyncio task.
+# Child tasks inherit turn context, but must never inherit this permission.
+_delegations: dict = {}
 
 
 def configure(path) -> None:
@@ -75,6 +79,7 @@ def configure(path) -> None:
             _db.close()
         _db, _path = None, Path(path)
         _inflight.clear()
+        _delegations.clear()
 
 
 def _conn() -> sqlite3.Connection:
@@ -142,12 +147,23 @@ def _set(fp: str, **cols) -> None:
     _conn().commit()
 
 
-async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: Optional[str] = None) -> Any:
+async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: Optional[str] = None,
+              *, delegate_to: str = "", wrapper: str = "") -> Any:
     """Gọi `call(args)` đúng một lần cho mỗi (việc, tool, tham số). Ngoài việc nền thì gọi thẳng."""
     job = current_job() if job is None else job
     if not job:
         return await call(args)
     fp = fingerprint(job, tool, args)
+    task = asyncio.current_task()
+    # Only an explicitly named inner wrapper can consume the outer wrapper's
+    # handoff. Consume before the handler runs, so recursion stays blocked.
+    with _lock:
+        delegated = bool(wrapper and task is not None and
+                         _delegations.get(fp) == (task, wrapper))
+        if delegated:
+            del _delegations[fp]
+    if delegated:
+        return await call(args)
     now = time.time()
     with _lock:
         row = _conn().execute("SELECT status, result, boot FROM writes WHERE fp=?", (fp,)).fetchone()
@@ -168,6 +184,8 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
         _conn().execute("DELETE FROM writes WHERE finished_at > 0 AND finished_at < ?", (now - _KEEP_S,))
         _conn().commit()
         _inflight.add(fp)
+        if delegate_to and task is not None:
+            _delegations[fp] = (task, delegate_to)
     try:
         res = await call(args)
     except BaseException:
@@ -176,6 +194,9 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
             _inflight.discard(fp)
             _set(fp, status=UNKNOWN, finished_at=time.time())
         raise
+    finally:
+        with _lock:
+            _delegations.pop(fp, None)
     text = str(res)
     if text.startswith("ERROR:"):
         status = UNKNOWN if _UNCERTAIN_RE.search(text) else FAILED
