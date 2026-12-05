@@ -34,6 +34,11 @@ _REFUSE = ("ERROR: chỉ làm khi CHỦ yêu cầu trực tiếp (chat của ch�
            "thức của Auto và bot nói với khách không tự sửa chính nó hay hệ thống: hãy đề xuất cho chủ trong tin nhắn.")
 
 
+_TEAM_SOURCE = ("Javis's code is edited only in the owner's web chat, where it gets its own worktree, PR and CI. "
+                "Inside a team step do NOT edit code or open a PR: find the cause, put the proposed fix (files, what "
+                "to change, why) in your result, and tell the owner to ask Javis Core in a web chat to apply it.")
+
+
 def _turn() -> dict:
     try:
         import turn_context
@@ -111,6 +116,8 @@ async def _status(args, ctx, turn) -> str:
             a = src["attached"]
             lines.append(f"Mã nguồn Javis đã gắn vào chat này: {a.get('worktree') or a.get('clone')} "
                          f"(nhánh {a.get('branch') or '?'}).")
+        elif src.get("can_write") and str(turn.get("kenh") or "") == "team":
+            lines.append(f"Javis's code ({SU.SOURCE_REPO}): " + _TEAM_SOURCE)
         elif src.get("can_write"):
             lines.append(f"Mã nguồn Javis ({SU.SOURCE_REPO}): GitHub đã kết nối, chưa gắn vào chat này (op=source).")
         else:
@@ -180,6 +187,8 @@ async def _run(args, ctx) -> str:
                     + ("\n" + out["note"] if out.get("note") else ""))
         if op == "source":
             sid = _sid(args, ctx, turn)
+            if not sid and str(turn.get("kenh") or "") == "team":
+                return "Not attached. " + _TEAM_SOURCE
             got = await asyncio.to_thread(SU.attach_source, sid, root)
             if got.get("report"):
                 return (f"Not attached: this install cannot write to {SU.SOURCE_REPO}, only its developer can, so "

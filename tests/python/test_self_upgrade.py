@@ -313,6 +313,31 @@ finally:
 check("tool: op=source trên máy không ghi được: dặn không sửa code, chuyển sang op=report",
       "do NOT edit" in out and "op=report" in out and "Not attached" in out, out)
 
+# 06/12/2026: the source repo is this install's fork unless JAVIS_SOURCE_REPO names another; a team step never edits
+# code (no web chat, no worktree), it writes the proposed fix for the owner instead.
+_env = os.environ.pop("JAVIS_SOURCE_REPO", None)
+try:
+    check("mã nguồn mặc định là fork", SU._source_repo() == SU.DEFAULT_SOURCE_REPO == "hieuvv189/javis-os"
+          and SU.SOURCE_REPO == SU.DEFAULT_SOURCE_REPO)
+    os.environ["JAVIS_SOURCE_REPO"] = " acme/javis-os "
+    check("JAVIS_SOURCE_REPO đặt repo khác", SU._source_repo() == "acme/javis-os")
+    for bad in ("acme", "https://github.com/acme/javis-os", "a/b/c", "acme/java os"):
+        os.environ["JAVIS_SOURCE_REPO"] = bad
+        check(f"JAVIS_SOURCE_REPO sai dạng ({bad}): về fork", SU._source_repo() == SU.DEFAULT_SOURCE_REPO)
+finally:
+    os.environ.pop("JAVIS_SOURCE_REPO", None)
+    if _env is not None:
+        os.environ["JAVIS_SOURCE_REPO"] = _env
+team_owner = dict(turn_context.make("team", chat_id="team_1"), owner_request=7)
+_attached = []
+SU.attach_source = lambda sid, root_: _attached.append(sid) or {"repo": SU.SOURCE_REPO, "attached": {}}
+try:
+    out = call({"op": "source"}, team_owner)
+finally:
+    SU.attach_source = _orig_attach
+check("tool: op=source trong bước việc nhóm: không gắn, không sửa code, viết đề xuất cho chủ",
+      out.startswith("Not attached.") and "web chat" in out and "do NOT edit code" in out and _attached == [], out)
+
 src = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 check("main: chỉ nối phiên bản, không nối đường chạy cập nhật; /update chỉ nút bấm gọi",
       "self_upgrade.wire(versions=_self_upgrade_versions)" in src and "_self_upgrade_start" not in src
