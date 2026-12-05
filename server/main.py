@@ -29374,6 +29374,7 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
         import bot_tool_scope
         _luot.update(bot_tool_scope.from_bot(bot, str((meta or {}).get("account_id") or ""), channel))
         if isinstance(bot.get("_bot_agent"), dict):
+            # 2026-12-04: the partner picked for this chat in the inbox. The doc tools list THAT partner's documents.
             _luot["bot_partner"] = str((bot.get("agent") or {}).get("slug") or "")
         # 0.459.0: an internal API turn opens private documents by the caller's scope list, never by its chat id. The
         # doc tools read it from the turn (chatbot_doc_tools.turn_chat_id).

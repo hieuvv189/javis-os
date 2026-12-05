@@ -2294,12 +2294,16 @@ async def _discover_all_cached(mode="full", vault_root=None, include_plugins=Tru
     workspace_root: thư mục làm việc của phiên Coding - tool FILE nhận thêm gốc đó (0.64).
         Nhận cả DANH SÁCH: một phiên gắn được nhiều thư mục từ 0.63.9.
     Nằm TRONG khoá cache vì hai phiên coding khác repo phải thấy hai danh sách route khác nhau."""
+    # A tool-scoped bot turn (bot_tool_scope): the HOST scope wins, and a caller's own list can
+    # only narrow it further. `None` means unscoped - every path below then behaves exactly as before.
     import bot_tool_scope
     tool_allowlist = bot_tool_scope.effective(tool_allowlist)
-    if tool_allowlist is not None and (turn_context.current() or {}).get("bot_id"):
-        for_bot = True
     if tool_allowlist is not None:
+        # No ambient connector is pointed at (those are the engine's own native tools, outside the
+        # hub), and a bot turn discovers along the bot path so the owner's wider list cannot leak in.
         include_ambient = False
+        if (turn_context.current() or {}).get("bot_id"):
+            for_bot = True
     mode = (mode or "full").strip().lower()
     # A bot at the "read_docs" level (0.80.0) gets its three document tools and NOTHING else: no
     # connection, no builtin, no plugin, no lazy tier. Returned before any of those are discovered so
@@ -2501,6 +2505,8 @@ async def _discover_all_cached(mode="full", vault_root=None, include_plugins=Tru
         if ent.get("conn") and ent.get("tool") and ent.get("call"):
             ent["call"] = _shaped_call(ent["call"], ent, fn, str(vault_root or ""))
     if tool_allowlist is not None:
+        # Before the inventory and query snapshots below: javis_query and the inventory read from
+        # those, so an out-of-scope tool must be gone by now, not only from the final list.
         tools_spec, route = _scope_tools(tools_spec, route, tool_allowlist)
     inventory_tools = list(tools_spec)
     inventory_route = dict(route)

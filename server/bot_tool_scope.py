@@ -4,6 +4,10 @@ A bot may carry `tool_allowlist`: the exact tool names its turns may see and cal
 comes from the stored bot record and the account the message really arrived on, never from
 model arguments, message metadata or request headers. An absent field keeps today's behaviour;
 any other value that fails validation closes the bot down to no tools at all.
+
+The scope of a running turn is carried in the turn dict (`turn_context`) under `tool_allowlist`,
+as a TUPLE. A reader of the turn gets a shallow copy, so a mutable list there could be widened by
+a hook for the next reader; a tuple cannot, and it also keeps the hub's cache key hashable.
 """
 import fnmatch
 import re
@@ -27,18 +31,18 @@ _PATTERN = re.compile(r'[A-Za-z0-9_.*-]{1,200}')
 
 def refused(value):
     """The listed names a scoped bot may never hold, so the owner can be told which ones."""
-    if not isinstance(value, list):
+    if not isinstance(value, (list, tuple)):
         return []
     return sorted({x for x in value if isinstance(x, str) and x in REFUSED})
 
 
 def validate(value):
     """Only an absent field means unscoped. Explicit null, patterns, brokers and escape tools
-    are invalid."""
-    if (not isinstance(value, list) or len(value) > 256
+    are invalid. Returns a tuple: what a turn carries must not be editable in place."""
+    if (not isinstance(value, (list, tuple)) or len(value) > 256
             or any(not isinstance(x, str) or not _NAME.fullmatch(x) or x in REFUSED for x in value)):
         raise ValueError('invalid_tool_allowlist')
-    return sorted(set(value))
+    return tuple(sorted(set(value)))
 
 
 def invalid_message(value):
@@ -122,10 +126,10 @@ def from_bot(bot, account_id, channel):
         try:
             allowlist = validate(bot['tool_allowlist'])
         except ValueError:
-            allowlist = []
+            allowlist = ()
             _warn_invalid(bot)
         if not valid:
-            allowlist = []
+            allowlist = ()
             _warn_no_scope(bot, account_id, account, channel)
     return {'account_id': account_id if valid else '', 'bot_id': str(bot['id']),
             'tool_allowlist': allowlist}
@@ -140,7 +144,7 @@ def current():
     try:
         return validate(turn['tool_allowlist'])
     except ValueError:
-        return []
+        return ()
 
 
 def effective(requested=None):
@@ -156,7 +160,7 @@ def effective(requested=None):
         return requested
     if requested is None:
         return host
-    return [name for name in host if any(fnmatch.fnmatchcase(name, p) for p in requested)]
+    return tuple(name for name in host if any(fnmatch.fnmatchcase(name, p) for p in requested))
 
 
 def permitted(name):
@@ -168,3 +172,13 @@ def native_engine_blocked():
     """CLI engines carry native tools (shell, file, web) that never pass through the hub, so a
     scoped turn must not start one until sandbox confinement can be proven."""
     return current() is not None
+
+
+def native_refusal():
+    """The one error event a scoped turn gets in place of a CLI engine run. One wording for all
+    four CLI engines, so none of them drifts: Codex, Grok, Antigravity and Claude (the last through
+    claude_scope_guard, because its engine file is pinned)."""
+    import localefmt
+    return {"type": "error", "content": localefmt.chu(
+        "Bot giới hạn công cụ cần engine API; engine CLI chưa có sandbox phù hợp.",
+        "Scoped bots require an API engine until CLI sandbox confinement is available.")}

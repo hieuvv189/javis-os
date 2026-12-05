@@ -22,10 +22,20 @@ TOOL = 'example_lookup'
 
 
 def turn(**changes):
-    values = dict(kenh='zalo_personal', sender_id='user-a', chat_type='private', chat_id='user-a',
-                  account_id=ACCOUNT, bot_id=BOT, tool_allowlist=[TOOL])
+    """A bot reply turn, built the way main.py builds one: `turn_context.make` knows nothing about
+    bots, the host adds the scope fields afterwards from the stored bot record (`scope.from_bot`)."""
+    values = {'account_id': ACCOUNT, 'bot_id': BOT, 'tool_allowlist': (TOOL,)}
     values.update(changes)
-    return turns.make(**values)
+    if values.get('tool_allowlist') is not None:
+        values['tool_allowlist'] = scope.validate(values['tool_allowlist'])
+    built = turns.make('zalo_personal', 'user-a', 'private', 'user-a')
+    built.update(values)
+    return built
+
+
+def legacy_turn():
+    """A bot turn from before tool scopes: a bot id and no allowlist field at all."""
+    return turn(tool_allowlist=None, bot_id='legacy')
 
 
 class ScopeTests(unittest.TestCase):
@@ -33,8 +43,9 @@ class ScopeTests(unittest.TestCase):
         self.assertIsNone(turns.current())
 
     def test_validation_empty_absent_invalid(self):
-        self.assertEqual(scope.validate([]), [])
-        self.assertEqual(scope.validate(['b', 'a', 'a']), ['a', 'b'])
+        self.assertEqual(scope.validate([]), ())
+        self.assertEqual(scope.validate(['b', 'a', 'a']), ('a', 'b'))
+        self.assertEqual(scope.validate(('b', 'a')), ('a', 'b'))
         for value in (None, '*', ['*'], ['javis_run_tool'], ['javis_query'], [1], ['x'] * 257):
             with self.subTest(value=str(value)[:30]), self.assertRaises(ValueError):
                 scope.validate(value)
@@ -61,7 +72,7 @@ class ScopeTests(unittest.TestCase):
         bot = {'id': BOT, 'name': 'Example', 'tool_allowlist': [TOOL]}
         with patch.object(inbox, 'add') as add, \
              patch('chatbot_store.account_ids_of', return_value=[ACCOUNT]):
-            self.assertEqual(scope.from_bot(bot, '', 'telegram')['tool_allowlist'], [])
+            self.assertEqual(scope.from_bot(bot, '', 'telegram')['tool_allowlist'], ())
             self.assertEqual(add.call_count, 1)
             self.assertEqual(add.call_args.kwargs['kind'], 'system')
             self.assertEqual(add.call_args.kwargs['dedup'], f'bot_tool_scope:{BOT}:no_account')
@@ -95,37 +106,67 @@ class ScopeTests(unittest.TestCase):
         with patch('chatbot_store.account_ids_of', return_value=[ACCOUNT]), \
              patch('channel_accounts.get_account', return_value={'channel': 'zalo_personal'}):
             resolved = scope.from_bot(bot, ACCOUNT, 'zalo_personal')
-            self.assertEqual(resolved, {'account_id': ACCOUNT, 'bot_id': BOT, 'tool_allowlist': [TOOL]})
-            self.assertEqual(scope.from_bot(bot, 'acct_other', 'zalo_personal')['tool_allowlist'], [])
-            self.assertEqual(scope.from_bot(bot, ACCOUNT, 'telegram')['tool_allowlist'], [])
+            self.assertEqual(resolved, {'account_id': ACCOUNT, 'bot_id': BOT, 'tool_allowlist': (TOOL,)})
+            self.assertEqual(scope.from_bot(bot, 'acct_other', 'zalo_personal')['tool_allowlist'], ())
+            self.assertEqual(scope.from_bot(bot, ACCOUNT, 'telegram')['tool_allowlist'], ())
 
     def test_unscoped_bot_unchanged_and_broken_config_closed(self):
         with patch('channel_accounts.get_account', return_value=None):
             self.assertIsNone(scope.from_bot({'id': 'legacy'}, '', '')['tool_allowlist'])
-            self.assertEqual(scope.from_bot({'id': 'broken', 'tool_allowlist': None}, '', '')['tool_allowlist'], [])
+            self.assertEqual(scope.from_bot({'id': 'broken', 'tool_allowlist': None}, '', '')['tool_allowlist'], ())
 
     def test_metadata_cannot_set_identity_or_scope(self):
         t = turns.from_meta('zalo_personal', {'user_id': 'user-a', 'account_id': 'forged',
             'bot_id': 'forged', 'tool_allowlist': ['*'], 'la_chu': True}, False)
         self.assertFalse(t['la_chu'])
-        self.assertEqual((t['account_id'], t['bot_id']), ('', ''))
-        self.assertIsNone(t['tool_allowlist'])
+        # `make` copies no scope field out of the metadata at all: only the host adds them, from the
+        # stored bot record, after the message has been tied to one of that bot's own accounts.
+        self.assertFalse({'account_id', 'bot_id', 'tool_allowlist'} & set(t))
+        token = turns.bind(t)
+        try:
+            self.assertIsNone(scope.current())
+            self.assertTrue(scope.permitted('anything'))
+            self.assertFalse(scope.native_engine_blocked())
+        finally:
+            turns.reset(token)
 
     def test_copy_cannot_widen_and_requested_can_only_narrow(self):
         token = turns.bind(turn())
         try:
             key = turns.issue_key()
-            turns.current()['tool_allowlist'].append('shell')
-            self.assertEqual(turns.resolve_key(key)['tool_allowlist'], [TOOL])
-            self.assertEqual(scope.effective(['shell', TOOL]), [TOOL])
-            self.assertEqual(scope.effective(['exa*']), [TOOL])
-            self.assertEqual(scope.effective(['shell']), [])
+            # A reader of the turn gets a shallow copy, so a mutable list in there could be widened
+            # for the next reader. The scope is a tuple: there is nothing to append to.
+            live = turns.current()
+            self.assertIsInstance(live['tool_allowlist'], tuple)
+            with self.assertRaises(AttributeError):
+                live['tool_allowlist'].append('shell')
+            live['tool_allowlist'] = (TOOL, 'shell')  # only this reader's own copy
+            self.assertEqual(turns.resolve_key(key)['tool_allowlist'], (TOOL,))
+            self.assertEqual(scope.current(), (TOOL,))
+            self.assertEqual(scope.effective(['shell', TOOL]), (TOOL,))
+            self.assertEqual(scope.effective(['exa*']), (TOOL,))
+            self.assertEqual(scope.effective(['shell']), ())
+            self.assertEqual(scope.effective(), (TOOL,))
             self.assertTrue(scope.native_engine_blocked())
         finally:
             turns.reset(token)
         self.assertIsNone(turns.resolve_key(key))
         self.assertFalse(scope.native_engine_blocked())
         self.assertTrue(scope.permitted('anything'))
+
+    def test_scope_never_edits_the_qualified_native_sources(self):
+        """server/claude_sdk_engine.py and server/turn_context.py are pinned byte for byte to the
+        source the native trial path was qualified with, so this change wraps them from outside
+        (claude_scope_guard) and carries the scope in a plain turn field instead of editing them."""
+        import hashlib
+        import json
+        evidence = json.loads((ROOT / 'docs' / 'superpowers' / 'evidence'
+                               / '2026-10-25-m5-native-qualification-cli310.json').read_text('utf-8'))
+        hashes = evidence['source_hashes']
+        for name in ('claude_sdk_engine.py', 'turn_context.py'):
+            with self.subTest(name=name):
+                digest = hashlib.sha256((SERVER / name).read_bytes()).hexdigest()
+                self.assertEqual(digest, hashes[name])
 
 
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
@@ -145,7 +186,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
              patch.object(mcp_hub.scout, 'available', return_value=False):
             broad, broad_routes = await mcp_hub.discover_all('suggest', include_plugins=False, force_lazy=True)
             self.assertIn('javis_run_tool', [x['fn'] for x in broad])
-            token = turns.bind(turns.make('zalo_personal', bot_id='legacy'))
+            token = turns.bind(legacy_turn())
             try:
                 legacy, legacy_routes = await mcp_hub.discover_all('suggest', include_plugins=False, force_lazy=True)
                 self.assertEqual([x['fn'] for x in legacy], [x['fn'] for x in broad])
@@ -169,18 +210,61 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
         mcp_hub.invalidate_cache()
 
     async def test_native_engines_deny_before_startup(self):
-        from claude_cli import CodexCLI
-        from claude_sdk_engine import ClaudeSDK
+        """A CLI engine carries native tools (shell, files, web) that never reach the hub, so a
+        scoped turn must not start one. Claude goes through its real factory: the engine file is
+        pinned, so the check is a wrapper (claude_scope_guard) that `claude_engine` installs among
+        several others, and only the whole chain proves a scoped turn really refuses."""
+        import claude_cli
         from grok_cli import GrokCLI
         from antigravity_cli import AntigravityCLI
+        claude = claude_cli.claude_engine(system_prompt='x', cwd=os.environ['BRAINS_DIR'], tag='chat:scope')
         token = turns.bind(turn())
         try:
-            for engine_type in (CodexCLI, ClaudeSDK, GrokCLI, AntigravityCLI):
-                instance = engine_type.__new__(engine_type)
-                events = [event async for event in instance.query('prompt')]
-                self.assertEqual([e['type'] for e in events], ['error'])
+            engines = [claude] + [t.__new__(t) for t in (claude_cli.CodexCLI, GrokCLI, AntigravityCLI)]
+            for engine in engines:
+                with self.subTest(engine=type(engine).__name__):
+                    events = [event async for event in engine.query('prompt')]
+                    self.assertEqual([e['type'] for e in events], ['error'])
         finally:
             turns.reset(token)
+
+    async def test_warm_claude_path_refuses_too(self):
+        """The warm path runs its own loop instead of `ClaudeSDK.query`, so the wrapper above never
+        sees it and it has to ask the guard itself."""
+        import claude_warm
+        token = turns.bind(turn())
+        try:
+            events = [event async for event in claude_warm.query(None, 'prompt', 'key')]
+        finally:
+            turns.reset(token)
+        self.assertEqual([e['type'] for e in events], ['error'])
+
+    async def test_guard_is_idempotent_and_keeps_the_engine_working_unscoped(self):
+        import claude_scope_guard
+        from claude_sdk_engine import ClaudeSDK
+        self.assertTrue(claude_scope_guard.install())
+        wrapped = ClaudeSDK.query
+        self.assertTrue(claude_scope_guard.install())
+        self.assertIs(ClaudeSDK.query, wrapped)
+        self.assertFalse(claude_scope_guard.blocked())
+        sentinel = [{'type': 'text', 'content': 'ran'}]
+
+        async def original(self, prompt):
+            for event in sentinel:
+                yield event
+
+        try:
+            ClaudeSDK.query = original
+            claude_scope_guard.install()
+            instance = ClaudeSDK.__new__(ClaudeSDK)
+            self.assertEqual([e async for e in instance.query('p')], sentinel)
+            token = turns.bind(turn())
+            try:
+                self.assertEqual([e['type'] async for e in instance.query('p')], ['error'])
+            finally:
+                turns.reset(token)
+        finally:
+            ClaudeSDK.query = wrapped
 
     async def test_plugin_handler_outside_scope_never_runs(self):
         import plugins_host
@@ -222,7 +306,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 return scope.current()
             finally:
                 turns.reset(token)
-        self.assertEqual(await asyncio.gather(run('a'), run('b')), [['a'], ['b']])
+        self.assertEqual(await asyncio.gather(run('a'), run('b')), [('a',), ('b',)])
 
 
 if __name__ == '__main__':

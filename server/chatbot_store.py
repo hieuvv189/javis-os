@@ -1105,11 +1105,14 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
     với người thật ngay lập tức; đó phải là một cú bấm CÓ Ý THỨC, không phải tác dụng phụ của
     việc tạo.
     """
+    import bot_tool_scope
     if "tool_allowlist" in data:
+        # Checked before anything is written: a bot must never exist with a list the hub would
+        # later read as "no tools at all".
         try:
-            __import__("bot_tool_scope").validate(data["tool_allowlist"])
+            bot_tool_scope.validate(data["tool_allowlist"])
         except ValueError:
-            return None, __import__("bot_tool_scope").invalid_message(data["tool_allowlist"])
+            return None, bot_tool_scope.invalid_message(data["tool_allowlist"])
     name = _clean_name(data.get("name"))
     if not name:
         return None, localefmt.chu("Thiếu tên bot", "Missing bot name")
@@ -1208,7 +1211,8 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
             "updated_at": _now(),
         }
         if "tool_allowlist" in data:
-            bot["tool_allowlist"] = __import__("bot_tool_scope").validate(data["tool_allowlist"])
+            # The store is JSON, so it keeps a list; the turn gets the validated tuple (bot_tool_scope.from_bot).
+            bot["tool_allowlist"] = list(bot_tool_scope.validate(data["tool_allowlist"]))
         d["bots"].append(bot)
         _save(d)
     _nhan_brain_cho_tk(bot, account_ids_of(bot))
@@ -1258,11 +1262,14 @@ _PATCHABLE = ("name", "icon", "groups", "people", "audience", "reply_when", "han
 
 
 def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
+    import bot_tool_scope
     if "tool_allowlist" in patch:
+        # Same gate as create, and refused BEFORE the rest of the patch is applied, so one bad list
+        # cannot land a half-saved bot.
         try:
-            __import__("bot_tool_scope").validate(patch["tool_allowlist"])
+            bot_tool_scope.validate(patch["tool_allowlist"])
         except ValueError:
-            return False, __import__("bot_tool_scope").invalid_message(patch["tool_allowlist"])
+            return False, bot_tool_scope.invalid_message(patch["tool_allowlist"])
     # Cùng rào với lúc tạo, và đây mới là đường hay đi hơn: bot sống nhiều tháng ở mức chỉ đọc
     # rồi một hôm được nâng lên. Thiếu rào ở đây thì cả cái gate lúc tạo thành trang trí.
     if "muc_quyen" in patch and can_xac_nhan(patch.get("muc_quyen"), patch.get("xac_nhan_rui_ro")):
@@ -1313,7 +1320,7 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
                     continue
                 v = patch[k]
                 if k == "tool_allowlist":
-                    b[k] = __import__("bot_tool_scope").validate(v)
+                    b[k] = list(bot_tool_scope.validate(v))
                 elif k == "name":
                     nv = _clean_name(v)
                     old_name = str(b.get("name") or "").strip()
