@@ -26,6 +26,7 @@ riêng: sổ kia gắn với lease, trace và registry của một nhánh canary
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import re
@@ -65,6 +66,11 @@ _lock = threading.RLock()
 _db: Optional[sqlite3.Connection] = None
 _path: Optional[Path] = None
 _inflight: set = set()
+# Fingerprints this very call chain already holds. A team step's `full` plugin tool is recorded by the hub
+# (mcp_hub._outside_plugin_call) and again by plugins_host with the same key: the inner record is the same
+# call, not a second branch, so it runs straight through instead of answering BUSY. A parallel branch is a
+# separate task whose context was copied before the outer record, so it still gets BUSY.
+_held: contextvars.ContextVar = contextvars.ContextVar("once_ledger_held", default=frozenset())
 
 
 def configure(path) -> None:
@@ -148,6 +154,8 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
     if not job:
         return await call(args)
     fp = fingerprint(job, tool, args)
+    if fp in _held.get():
+        return await call(args)
     now = time.time()
     with _lock:
         row = _conn().execute("SELECT status, result, boot FROM writes WHERE fp=?", (fp,)).fetchone()
@@ -168,6 +176,7 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
         _conn().execute("DELETE FROM writes WHERE finished_at > 0 AND finished_at < ?", (now - _KEEP_S,))
         _conn().commit()
         _inflight.add(fp)
+    token = _held.set(_held.get() | {fp})
     try:
         res = await call(args)
     except BaseException:
@@ -176,6 +185,8 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
             _inflight.discard(fp)
             _set(fp, status=UNKNOWN, finished_at=time.time())
         raise
+    finally:
+        _held.reset(token)
     text = str(res)
     if text.startswith("ERROR:"):
         status = UNKNOWN if _UNCERTAIN_RE.search(text) else FAILED

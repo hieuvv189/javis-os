@@ -307,6 +307,46 @@ def test_het_gio_giua_luc_goi_thi_hoi_chu_thay_vi_bao_xong(tmp_path):
     f.store.close()
 
 
+def test_cung_mot_loi_goi_long_hai_lop_khong_bao_ban(tmp_path):
+    """A team step's `full` plugin tool is recorded by the hub and again by plugins_host with the same key.
+    The inner record is the same call: it runs once, is recorded once, and never answers BUSY."""
+    _ledger(tmp_path)
+    calls, inner = _counter("Đã gắn")
+    args = {"op": "source", "chat_id": "web:abc"}
+
+    async def outer(a):
+        return await once_ledger.run("javis_improve", a, inner, job="team:tm_1:t_1")
+
+    assert asyncio.run(once_ledger.run("javis_improve", dict(args), outer, job="team:tm_1:t_1")) == "Đã gắn"
+    assert len(calls) == 1
+    lan2 = asyncio.run(once_ledger.run("javis_improve", dict(args), outer, job="team:tm_1:t_1"))
+    assert len(calls) == 1 and lan2.startswith(once_ledger.DONE_NOTE)
+
+
+def test_hai_nhanh_song_song_cung_thao_tac_van_bao_ban(tmp_path):
+    """Two parallel branches of one job calling the same thing: the second still gets BUSY."""
+    _ledger(tmp_path)
+    started = []
+
+    async def main():
+        gate = asyncio.Event()
+
+        async def slow(a):
+            started.append(1)
+            await gate.wait()
+            return "Đã gửi"
+
+        args = {"threadId": "1", "message": "hi"}
+        first = asyncio.create_task(once_ledger.run("zalo_send_message", dict(args), slow, job=JOB))
+        await asyncio.sleep(0)
+        second = await once_ledger.run("zalo_send_message", dict(args), slow, job=JOB)
+        gate.set()
+        return await first, second
+
+    first, second = asyncio.run(main())
+    assert first == "Đã gửi" and second == once_ledger.BUSY_NOTE and len(started) == 1
+
+
 if __name__ == "__main__":
     import sys
     try:
