@@ -347,6 +347,27 @@ def test_hai_nhanh_song_song_cung_thao_tac_van_bao_ban(tmp_path):
     assert first == "Đã gửi" and second == once_ledger.BUSY_NOTE and len(started) == 1
 
 
+def test_lop_trong_chi_duoc_chay_thang_mot_lan(tmp_path):
+    """The inner record gets ONE pass: a second nested call and a child task inside the call still get BUSY."""
+    _ledger(tmp_path)
+    calls = []
+
+    async def action(a):
+        calls.append(1)
+        return "Đã gửi"
+
+    async def outer(a):
+        first = await once_ledger.run("zalo_send_message", dict(a), action, job=JOB)
+        again = await once_ledger.run("zalo_send_message", dict(a), action, job=JOB)
+        child = await asyncio.create_task(once_ledger.run("zalo_send_message", dict(a), action, job=JOB))
+        return first, again, child
+
+    args = {"threadId": "1", "message": "hi"}
+    first, again, child = asyncio.run(once_ledger.run("zalo_send_message", dict(args), outer, job=JOB))
+    assert first == "Đã gửi" and len(calls) == 1
+    assert again == once_ledger.BUSY_NOTE and child == once_ledger.BUSY_NOTE
+
+
 if __name__ == "__main__":
     import sys
     try:
