@@ -61,11 +61,16 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(scope.invalid_message(['*']))
 
     def test_store_names_the_refused_tool(self):
+        """Including from the string shape the HTTP routes really hand the store: reading only lists
+        here would send the owner the generic wording on every refusal that comes from the form."""
         import chatbot_store as store
-        bot, error = store.create_bot({'name': 'Scoped', 'agent_slug': 'test', 'brain': 'test',
-                                       'tool_allowlist': ['javis_task']})
-        self.assertIsNone(bot)
-        self.assertIn('javis_task', error)
+        for value in (['javis_task'], 'javis_task', 'javis_task, example_lookup', '["javis_task"]'):
+            with self.subTest(value=value):
+                bot, error = store.create_bot({'name': 'Scoped', 'agent_slug': 'test',
+                                               'brain': 'test', 'tool_allowlist': value})
+                self.assertIsNone(bot)
+                self.assertIn('javis_task', error)
+                self.assertFalse(store.update_bot('nobody', {'tool_allowlist': value})[0])
 
     def test_scoped_bot_without_account_warns_owner_once(self):
         import inbox

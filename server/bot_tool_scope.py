@@ -29,11 +29,27 @@ _NAME = re.compile(r'[A-Za-z0-9_-]{1,200}')
 _PATTERN = re.compile(r'[A-Za-z0-9_.*-]{1,200}')
 
 
+def _names(value):
+    """The list in a value, whatever shape it arrived in: a real list, a JSON array or names
+    separated by commas, semicolons or spaces. None when it is not a list at all. The bot form posts
+    a string, so reading only lists would make every refusal from that route fall back to the
+    generic wording. The items are returned untouched, so `validate` still sees a bad element."""
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith('['):
+            import json
+            try:
+                value = json.loads(text)
+            except ValueError:
+                return None
+        else:
+            value = [x for x in re.split(r'[,;\s]+', text) if x]
+    return list(value) if isinstance(value, (list, tuple)) else None
+
+
 def refused(value):
     """The listed names a scoped bot may never hold, so the owner can be told which ones."""
-    if not isinstance(value, (list, tuple)):
-        return []
-    return sorted({x for x in value if isinstance(x, str) and x in REFUSED})
+    return sorted({x for x in (_names(value) or []) if isinstance(x, str) and x in REFUSED})
 
 
 def validate(value):
@@ -53,17 +69,12 @@ def from_setting(value):
     None here is a caller mistake and closing the bot down to zero tools is the safe answer.
     Raises ValueError like `validate`."""
     if isinstance(value, str):
-        text = value.strip()
-        if not text:
+        if not value.strip():
             return None
-        if text.startswith('['):
-            import json
-            try:
-                value = json.loads(text)
-            except ValueError:
-                raise ValueError('invalid_tool_allowlist') from None
-        else:
-            value = [x for x in re.split(r'[,;\s]+', text) if x]
+        names = _names(value)
+        if names is None:
+            raise ValueError('invalid_tool_allowlist')
+        value = names
     return validate(value)
 
 
