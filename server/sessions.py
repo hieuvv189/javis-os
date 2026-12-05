@@ -967,9 +967,17 @@ class SessionStore:
         return [self._team_msg(r) for r in reversed(rows)]
 
     def team_message(self, session_id: str, message_id: int) -> Optional[Dict[str, Any]]:
-        rows = self._read(f"SELECT {self._TEAM_COLS} FROM messages WHERE session_id = ? AND id = ?",
+        rows = self._read(f"SELECT session_id, {self._TEAM_COLS} FROM messages WHERE session_id = ? AND id = ?",
                           (session_id, int(message_id)))
         return self._team_msg(rows[0]) if rows else None
+
+    def team_message_for_turn(self, session_id: str, turn_id: str) -> Optional[Dict[str, Any]]:
+        """Find the unique host-authored result of a turn, without truncating history."""
+        rows = self._read(
+            f"SELECT session_id, {self._TEAM_COLS} FROM messages WHERE session_id = ? "
+            "AND CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.turn_id') END = ? LIMIT 2",
+            (session_id, turn_id))
+        return self._team_msg(rows[0]) if len(rows) == 1 else None
 
     def team_unread(self, session_id: str, since_ts: float, cap: int = 99) -> Dict[str, int]:
         """Tin chưa đọc của phiên nhóm (0.197.0): tin của trợ lý và hệ thống sau `since_ts` (mốc chủ đọc lần cuối), tối đa

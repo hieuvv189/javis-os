@@ -42,6 +42,7 @@ import team_step_report
 import team_approval
 import team_gate
 import turn_context
+import team_owner_request
 from team_store import (CAP_MAX, DEFAULT_CAPS, FIXED_CAPS, OWNER_CAPS, REACTION_EMOJI, STEP_OPEN, UNLIMITED_CAPS,
                         TeamError, TurnCapReached)
 
@@ -2924,6 +2925,11 @@ class TeamRunner:
                # 16/11/2026: outside actions of a tool step are recorded once per step chain, so the step can run again
                # after a restart without repeating them (the host puts this in the turn's `job`, see once_key).
                "once_key": once_key(task["id"], step) if tool_turn and step else ""}
+        if tool_turn and step:
+            # This callback stays inside the host. Prompts/tool arguments cannot supply provenance.
+            req["_owner_request_resolver"] = lambda: team_owner_request.resolve(
+                self.teams, self.tasks, self.sessions, team_id, task["id"], step["step_id"],
+                agent_key, role, turn_id)
         return {"pre": "done", "engine": str(engine or ""), "model": str(model or ""), "fn": fn, "req": req,
                 "tool_key": self._work_key(team) if tool_turn else ""}
 

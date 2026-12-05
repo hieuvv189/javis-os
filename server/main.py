@@ -35387,7 +35387,13 @@ def _team_engine_for(team, agent_key, role):
     async def run(req):
         # Bind before asyncio.to_thread: constructors and CLI correlation inherit the host execution.
         import uuid
-        ambient = turn_context.current() or turn_context.make("team", chat_id=req.get("team_id"))
+        import team_owner_request
+        previous = turn_context.current() or {}
+        # Never inherit dashboard/owner identity into a group turn. Preserve only
+        # the already-open tool gate and provider, which remain independent checks.
+        ambient = turn_context.make("team", chat_id=req.get("team_id"),
+                                    team_gate=previous.get("team_gate") or req.get("team_gate") or "",
+                                    provider=previous.get("provider") or "")
         # 16/11/2026: a tool step of a team job records its outside actions once per step chain (once_ledger.py, keyed
         # on the turn's `job`), so the step can run again after a restart without sending or posting twice.
         if req.get("once_key"):
@@ -35396,11 +35402,12 @@ def _team_engine_for(team, agent_key, role):
             "team_id": req.get("team_id"), "task_id": req.get("task_id"), "step_id": req.get("step_id"),
             "turn_id": req.get("turn_id"), "attempt": req.get("attempt"), "job_revision": req.get("job_revision"),
             "role": role, "purpose": req.get("purpose") or role, "execution_id": uuid.uuid4().hex})
-        token = turn_context.bind(ambient)
-        try:
-            return await execute(req)
-        finally:
-            turn_context.reset(token)
+        with team_owner_request.activate(req.get("_owner_request_resolver"), ambient) as scoped:
+            token = turn_context.bind(scoped)
+            try:
+                return await execute(req)
+            finally:
+                turn_context.reset(token)
 
     run.marks_engine = True
     return spec["provider"], spec["model"], run

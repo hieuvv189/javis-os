@@ -59,6 +59,9 @@ def _actor(turn) -> str:
     bits = [str(turn.get("kenh") or "?")]
     if agent.get("slug"):
         bits.append(f"agent:{agent['slug']}")
+    proof = turn.get("owner_request") or {}
+    if turn.get("kenh") == "team" and proof:
+        bits.extend(f"{k}:{proof[k]}" for k in ("team_id", "task_id", "step_id", "turn_id", "agent_key", "session_id", "message_id", "scope_sha256"))
     return " ".join(bits)
 
 
@@ -161,6 +164,10 @@ async def _run(args, ctx) -> str:
                 "a GitHub account is all they need. Do not say it was sent.")
     if not SU.owner_turn(turn):
         return _REFUSE
+    if turn.get("kenh") == "team":
+        import team_owner_request
+        if not team_owner_request.authorized(turn, root):
+            return _REFUSE
     try:
         if op == "save":
             out = await asyncio.to_thread(

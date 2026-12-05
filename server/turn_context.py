@@ -137,6 +137,8 @@ def _copy(turn: dict) -> dict:
         out["agent"] = dict(out["agent"])
     if isinstance(out.get("execution"), dict):
         out["execution"] = dict(out["execution"])
+    if isinstance(out.get("owner_request"), dict):
+        out["owner_request"] = dict(out["owner_request"])
     return out
 
 

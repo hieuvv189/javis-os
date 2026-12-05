@@ -73,6 +73,9 @@ def owner_turn(turn: Optional[dict]) -> bool:
     t = turn or {}
     if not t:
         return False
+    if t.get("kenh") == "team":
+        import team_owner_request
+        return team_owner_request.authorized(t)
     if t.get("la_chu"):
         return True
     return str(t.get("kenh") or "") in OWNER_SCHEDULED
@@ -270,7 +273,7 @@ def save(brain_root: str, path: str, *, content: Optional[str] = None, edits: Op
         entry = _record(brain_root, {
             "at": float(now if now is not None else time.time()), "path": rel, "kind": kind, "created": not existed,
             "before": before, "after": hashlib.sha256(new.encode("utf-8")).hexdigest(),
-            "reason": " ".join(str(reason or "").split())[:300], "actor": str(actor or "")[:120],
+            "reason": " ".join(str(reason or "").split())[:300], "actor": str(actor or "")[:512],
             "added": added, "removed": removed, "undo_of": None, "undone_by": None})
     out = dict(entry, diff=diff)
     if kind == "skill":
@@ -318,7 +321,7 @@ def undo(brain_root: str, change_id: Any, *, actor: str = "", now: Optional[floa
         entry = {"at": float(now if now is not None else time.time()), "path": rel, "kind": kind,
                  "created": not bool(cur_blob), "before": cur_blob,
                  "after": hashlib.sha256(restored.encode("utf-8")).hexdigest(), "reason": f"undo #{cid}",
-                 "actor": str(actor or "")[:120], "added": added, "removed": removed, "undo_of": cid,
+                 "actor": str(actor or "")[:512], "added": added, "removed": removed, "undo_of": cid,
                  "undone_by": None, "removed_file": bool(ch.get("created"))}
         entry["id"] = int(d.get("next") or 1)
         d["next"] = entry["id"] + 1
