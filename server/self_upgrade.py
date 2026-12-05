@@ -36,7 +36,18 @@ from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from config import STATE_DIR
 
-SOURCE_REPO = "blogminhquy/javis-os"        # the repo every install updates from (updater.release_source)
+DEFAULT_SOURCE_REPO = "hieuvv189/javis-os"   # this install's fork: Javis code changes go here, never upstream
+_REPO_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _source_repo() -> str:
+    """The repo `javis_improve op=source` edits: JAVIS_SOURCE_REPO ("owner/name") when set and well formed, else the
+    fork. Read once at import; a malformed value falls back to the fork rather than to a repo nobody here may write."""
+    raw = str(os.environ.get("JAVIS_SOURCE_REPO") or "").strip()
+    return raw if _REPO_NAME.match(raw) else DEFAULT_SOURCE_REPO
+
+
+SOURCE_REPO = _source_repo()
 STORE_DIR = STATE_DIR / "self_upgrade"
 OWNER_SCHEDULED = ("kanban", "reminder")     # background work the owner set up runs with the owner's word
 MAX_CHARS = 200_000
