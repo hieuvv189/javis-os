@@ -68,9 +68,19 @@ _path: Optional[Path] = None
 _inflight: set = set()
 # Fingerprints this very call chain already holds. A team step's `full` plugin tool is recorded by the hub
 # (mcp_hub._outside_plugin_call) and again by plugins_host with the same key: the inner record is the same
-# call, not a second branch, so it runs straight through instead of answering BUSY. A parallel branch is a
-# separate task whose context was copied before the outer record, so it still gets BUSY.
-_held: contextvars.ContextVar = contextvars.ContextVar("once_ledger_held", default=frozenset())
+# call, not a second branch, so it gets one pass-through instead of answering BUSY. The pass is spent on first
+# use and is shared by every context copied from the outer record, so a child task created inside the call,
+# a second nested call, or a parallel branch started before the outer record still gets BUSY.
+_held: contextvars.ContextVar = contextvars.ContextVar("once_ledger_held", default=None)
+
+
+class _Pass:
+    """One pass-through for the inner wrapper of a held call. Shared by every context copied from the
+    outer record, so a child task or a second nested call finds it spent and gets the normal BUSY."""
+    __slots__ = ("spent",)
+
+    def __init__(self) -> None:
+        self.spent = False
 
 
 def configure(path) -> None:
@@ -154,8 +164,15 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
     if not job:
         return await call(args)
     fp = fingerprint(job, tool, args)
-    if fp in _held.get():
-        return await call(args)
+    held = _held.get() or {}
+    slot = held.get(fp)
+    if slot is not None and not slot.spent:
+        slot.spent = True
+        inner = _held.set({k: v for k, v in held.items() if k != fp})
+        try:
+            return await call(args)
+        finally:
+            _held.reset(inner)
     now = time.time()
     with _lock:
         row = _conn().execute("SELECT status, result, boot FROM writes WHERE fp=?", (fp,)).fetchone()
@@ -176,7 +193,7 @@ async def run(tool: str, args: Any, call: Callable[[Any], Awaitable[Any]], job: 
         _conn().execute("DELETE FROM writes WHERE finished_at > 0 AND finished_at < ?", (now - _KEEP_S,))
         _conn().commit()
         _inflight.add(fp)
-    token = _held.set(_held.get() | {fp})
+    token = _held.set({**held, fp: _Pass()})
     try:
         res = await call(args)
     except BaseException:
