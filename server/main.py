@@ -35398,6 +35398,8 @@ def _team_engine_for(team, agent_key, role):
             ambient["owner_request"] = max(0, int(req.get("owner_request") or 0)) if ambient.get("kenh") == "team" else 0
         except (TypeError, ValueError):
             ambient["owner_request"] = 0
+        # The member running this step, so an owner-only tool can ask whether it still holds the job at each write.
+        ambient["team_agent"] = str(req.get("agent_key") or "") if ambient.get("kenh") == "team" else ""
         ambient["execution"] = turn_context.execution_metadata({
             "team_id": req.get("team_id"), "task_id": req.get("task_id"), "step_id": req.get("step_id"),
             "turn_id": req.get("turn_id"), "attempt": req.get("attempt"), "job_revision": req.get("job_revision"),

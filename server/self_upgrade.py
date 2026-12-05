@@ -62,6 +62,8 @@ _DENY_NAMES = {"learning.json", "forgotten.json"}
 
 _LOCK = threading.RLock()
 _UPDATE: dict = {"versions": None}
+# team_api wires the team runner's check here: is a team step's job still live for this member right now.
+_TEAM: dict = {"check": None}
 
 
 class ImproveError(ValueError):
@@ -93,10 +95,31 @@ def owner_turn(turn: Optional[dict]) -> bool:
     channel = str(t.get("kenh") or "")
     if channel == "team":
         try:
-            return int(t.get("owner_request") or 0) > 0
+            if int(t.get("owner_request") or 0) <= 0:
+                return False
         except (TypeError, ValueError):
             return False
+        return team_step_state(t) == "done"
     return channel in OWNER_SCHEDULED
+
+
+def team_step_state(turn: Optional[dict]) -> str:
+    """"done" while the team step behind `turn` may still act: its job is running at the step's revision and the member
+    is still on the team (team_runner._still_valid). Asked again at every write, so cancelling or reassigning the job
+    while the step runs stops its next write (QA, 06/12/2026). Anything missing or failing is a refusal reason."""
+    t = turn or {}
+    check = _TEAM.get("check")
+    ex = t.get("execution") if isinstance(t.get("execution"), dict) else {}
+    task_id, rev = ex.get("task_id"), ex.get("job_revision")
+    if check is None:
+        return "no_check"
+    if not task_id or rev is None:
+        return "no_job"
+    try:
+        return str(check(str(ex.get("team_id") or t.get("chat_id") or ""), str(t.get("team_agent") or ""),
+                         str(task_id), int(rev), str(ex.get("role") or "")) or "unknown")
+    except Exception:  # noqa: BLE001 - a store that cannot answer never grants a write
+        return "check_failed"
 
 
 # ── where ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -462,10 +485,14 @@ def attach_source(sid: str, brain_root: str) -> dict:
 # on the new release with nobody pressing anything. Now this module only READS the versions; the update itself is the
 # owner's press of the button on the Update page (Settings, Updates).
 
-def wire(versions: Optional[Callable[[], Awaitable[tuple]]] = None) -> None:
-    """main.py: `versions()` = (current, latest)."""
+def wire(versions: Optional[Callable[[], Awaitable[tuple]]] = None,
+         team_check: Optional[Callable[[str, str, str, int, str], str]] = None) -> None:
+    """main.py: `versions()` = (current, latest). team_api: `team_check(team_id, agent_key, task_id, job_revision,
+    role)` = "done" while a team step may still act (team_runner.TeamRunner.step_live)."""
     if versions is not None:
         _UPDATE["versions"] = versions
+    if team_check is not None:
+        _TEAM["check"] = team_check
 
 
 def _newer(a: str, b: str) -> bool:

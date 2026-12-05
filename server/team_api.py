@@ -285,6 +285,8 @@ class TeamApi:
                 check_command=self.deps.check_command, brain_root=self.deps.brain_root,
                 work_dir=self.deps.work_dir, job_done=self.deps.job_done, skill_block=self.deps.skill_block)
             self._runner.notice_done = notice_done
+            import self_upgrade
+            self_upgrade.wire(team_check=self._runner.step_live)
             if self._loop is not None:
                 self._runner._loop, self._runner._loop_thread = self._loop, self._loop_thread
         return self._runner

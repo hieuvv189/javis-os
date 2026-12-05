@@ -63,8 +63,25 @@ check("việc Kanban hay nhắc hẹn chủ đã giao: được", SU.owner_turn(
 check("lượt tự thức của Auto: không", not SU.owner_turn({"kenh": "pulse", "chat_id": "web:s"}))
 check("bot nói với khách: không", not SU.owner_turn({"kenh": "zalo", "la_chu": False}))
 check("không có lượt (loop, engine không mang khoá): không", not SU.owner_turn(None) and not SU.owner_turn({}))
-check("bước việc nhóm lần về tin của chủ (owner_request): được",
-      SU.owner_turn({"kenh": "team", "chat_id": "t1", "owner_request": 17598}))
+_LIVE = {"t1:a1:k1:1": "done"}
+SU.wire(team_check=lambda team_id, agent, task_id, rev, role: _LIVE.get(f"{team_id}:{agent}:{task_id}:{rev}", "late"))
+_step = {"kenh": "team", "chat_id": "t1", "team_agent": "a1",
+         "execution": {"team_id": "t1", "task_id": "k1", "job_revision": 1, "role": "member"}}
+check("bước việc nhóm lần về tin của chủ (owner_request), việc còn chạy: được",
+      SU.owner_turn(dict(_step, owner_request=17598)))
+check("bước việc nhóm có owner_request nhưng việc đã huỷ hay giao lại: không",
+      not SU.owner_turn(dict(_step, owner_request=17598, team_agent="a2"))
+      and not SU.owner_turn(dict(_step, owner_request=17598, execution=dict(_step["execution"], job_revision=2))))
+check("bước việc nhóm thiếu việc hay phiên bản: không",
+      not SU.owner_turn(dict(_step, owner_request=1, execution={"team_id": "t1"}))
+      and not SU.owner_turn({"kenh": "team", "chat_id": "t1", "owner_request": 1}))
+_chk = SU._TEAM["check"]
+SU._TEAM["check"] = None
+check("chưa nối kiểm tra việc nhóm: không", not SU.owner_turn(dict(_step, owner_request=17598)))
+SU._TEAM["check"] = lambda *a: (_ for _ in ()).throw(RuntimeError("db locked"))
+check("kiểm tra việc nhóm lỗi: không", not SU.owner_turn(dict(_step, owner_request=17598))
+      and SU.team_step_state(dict(_step, owner_request=1)) == "check_failed")
+SU._TEAM["check"] = _chk
 check("bước việc nhóm không lần được về tin của chủ: không",
       not SU.owner_turn({"kenh": "team", "chat_id": "t1"}) and not SU.owner_turn({"kenh": "team", "owner_request": 0})
       and not SU.owner_turn({"kenh": "team", "owner_request": "x"}))
@@ -337,6 +354,33 @@ finally:
     SU.attach_source = _orig_attach
 check("tool: op=source trong bước việc nhóm: không gắn, không sửa code, viết đề xuất cho chủ",
       out.startswith("Not attached.") and "web chat" in out and "do NOT edit code" in out and _attached == [], out)
+# 06/12/2026 (Trưởng ca CSKH): a team step naming the owner's web chat id must not attach the source either.
+SU.attach_source = lambda sid, root_: _attached.append(sid) or {"repo": SU.SOURCE_REPO, "attached": {}}
+try:
+    out = call({"op": "source", "chat_id": "web:owner-chat"}, dict(_step, owner_request=7))
+finally:
+    SU.attach_source = _orig_attach
+check("tool: op=source trong nhóm có chat_id web của chủ vẫn không gắn", out.startswith("Not attached.")
+      and _attached == [], out)
+# 06/12/2026 (Đánh giá chất lượng CSKH): a step whose job was cancelled or reassigned while it ran stops writing.
+before = (BR / "agents" / "lan.md").read_text(encoding="utf-8")
+out = call({"op": "save", "path": "agents/lan.md", "content": before + "\nNhóm.\n", "reason": "chủ giao"},
+           dict(_step, owner_request=7))
+check("tool: bước nhóm của việc chủ giao, còn chạy: lưu được", "op=undo id=" in out, out)
+mid = (BR / "agents" / "lan.md").read_text(encoding="utf-8")
+_LIVE["t1:a1:k1:1"] = "late_cancelled"
+out = call({"op": "save", "path": "agents/lan.md", "content": mid + "\nSau huỷ.\n", "reason": "chủ giao"},
+           dict(_step, owner_request=7))
+check("tool: việc nhóm bị huỷ giữa chừng: lần ghi sau bị từ chối, file giữ nguyên", out.startswith("ERROR")
+      and "late_cancelled" in out and (BR / "agents" / "lan.md").read_text(encoding="utf-8") == mid, out)
+_LIVE["t1:a1:k1:1"] = "done"
+out = call({"op": "save", "path": "agents/lan.md", "content": mid + "\nĐổi người.\n", "reason": "chủ giao"},
+           dict(_step, owner_request=7, execution=dict(_step["execution"], job_revision=0)))
+check("tool: việc nhóm đã giao lại (phiên bản cũ): từ chối, file giữ nguyên", out.startswith("ERROR")
+      and (BR / "agents" / "lan.md").read_text(encoding="utf-8") == mid, out)
+out = call({"op": "undo", "id": SU.history(root, 1)[0]["id"]}, owner)
+check("dọn: hoàn tác lần ghi của bước nhóm", "Đã hoàn tác" in out and
+      (BR / "agents" / "lan.md").read_text(encoding="utf-8") == before, out)
 
 src = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 check("main: chỉ nối phiên bản, không nối đường chạy cập nhật; /update chỉ nút bấm gọi",

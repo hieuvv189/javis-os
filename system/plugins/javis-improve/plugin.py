@@ -116,7 +116,7 @@ async def _status(args, ctx, turn) -> str:
             a = src["attached"]
             lines.append(f"Mã nguồn Javis đã gắn vào chat này: {a.get('worktree') or a.get('clone')} "
                          f"(nhánh {a.get('branch') or '?'}).")
-        elif src.get("can_write") and str(turn.get("kenh") or "") == "team":
+        elif str(turn.get("kenh") or "") == "team":
             lines.append(f"Javis's code ({SU.SOURCE_REPO}): " + _TEAM_SOURCE)
         elif src.get("can_write"):
             lines.append(f"Mã nguồn Javis ({SU.SOURCE_REPO}): GitHub đã kết nối, chưa gắn vào chat này (op=source).")
@@ -166,6 +166,14 @@ async def _run(args, ctx) -> str:
         return ("Link to a prefilled issue on Javis's repo (nothing has been sent):\n" + url + "\n"
                 "Give the person this link as is and tell them plainly: open it, check the text, press Submit; "
                 "a GitHub account is all they need. Do not say it was sent.")
+    if op == "source" and str(turn.get("kenh") or "") == "team":
+        # Every team turn, whatever chat id it names: code is edited only in the owner's web chat (06/12/2026).
+        return "Not attached. " + _TEAM_SOURCE
+    if str(turn.get("kenh") or "") == "team":
+        state = await asyncio.to_thread(SU.team_step_state, turn)
+        if state != "done" and str(turn.get("owner_request") or "0").isdigit() and int(turn["owner_request"]) > 0:
+            return (f"ERROR: việc nhóm này không còn hiệu lực ({state}): đã bị huỷ, giao lại hay đổi phiên bản. Dừng "
+                    "ghi, báo lại trong kết quả bước.")
     if not SU.owner_turn(turn):
         return _REFUSE
     try:
@@ -187,8 +195,6 @@ async def _run(args, ctx) -> str:
                     + ("\n" + out["note"] if out.get("note") else ""))
         if op == "source":
             sid = _sid(args, ctx, turn)
-            if not sid and str(turn.get("kenh") or "") == "team":
-                return "Not attached. " + _TEAM_SOURCE
             got = await asyncio.to_thread(SU.attach_source, sid, root)
             if got.get("report"):
                 return (f"Not attached: this install cannot write to {SU.SOURCE_REPO}, only its developer can, so "
