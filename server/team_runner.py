@@ -3359,6 +3359,11 @@ class TeamRunner:
             except Exception as ex:  # noqa: BLE001
                 notes.append(f"Không ghi được bài học của lượt: {type(ex).__name__}")
 
+    def step_live(self, team_id: str, agent_key: str, task_id: str, job_revision: int, role: str = "") -> str:
+        """`_still_valid` for a step that is still running, asked by owner-only tools (self_upgrade.team_step_state)
+        right before each write: "done", or why the step may no longer act (job cancelled, reassigned, member gone)."""
+        return self._still_valid(team_id, agent_key, role, {"id": str(task_id)}, {"job_revision": int(job_revision)})
+
     def _still_valid(self, team_id: str, agent_key: str, role: str, task: Optional[dict],
                      step: Optional[dict]) -> str:
         """Kết quả còn được áp dụng không (spec 9.1 bước 6, 12.4). Trả "done" hay nhãn đến muộn."""

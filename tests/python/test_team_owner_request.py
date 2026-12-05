@@ -72,8 +72,34 @@ check("đề xuất, Auto, mandate, rỗng: không", all(req(s) == 0 for s in (
 check("việc của nhóm khác: không", req("msg:s1:10", team_id="t2") == 0)
 check("không có việc: không", TR.TeamRunner._owner_request(runner, team, None) == 0)
 
-turn = dict(turn_context.make("team", chat_id="t1"), owner_request=req("leader:tu_owner#op0"))
-check("lượt nhóm có owner_request: owner_turn nhận", SU.owner_turn(turn) and turn["la_chu"] is False)
+# step_live: the host's answer, right before each write, to "may this step still act" (TeamRunner._still_valid).
+TASKS = {"k1": {"id": "k1", "status": "team_running", "team_rev": 1}}
+MEMBERS = {("t1", "a1")}
+live = SimpleNamespace(teams=SimpleNamespace(is_active_member=lambda t, a: (t, a) in MEMBERS, get=lambda t: {}),
+                       tasks=SimpleNamespace(get_task=lambda i: TASKS.get(i)))
+live._still_valid = lambda *a: TR.TeamRunner._still_valid(live, *a)
+
+
+def step_live(*a):
+    return TR.TeamRunner.step_live(live, *a)
+
+
+check("step_live: việc đang chạy đúng phiên bản", step_live("t1", "a1", "k1", 1, "member") == "done")
+check("step_live: thành viên đã rời", step_live("t1", "a9", "k1", 1, "member") == "member_left")
+TASKS["k1"]["team_rev"] = 2
+check("step_live: việc đã giao lại (phiên bản tăng)", step_live("t1", "a1", "k1", 1, "member") == "old_revision")
+TASKS["k1"].update(team_rev=1, status="cancelled")
+check("step_live: việc đã huỷ", step_live("t1", "a1", "k1", 1, "member") == "late_cancelled")
+check("step_live: việc không còn", step_live("t1", "a1", "k0", 1, "member") == "late_cancelled")
+TASKS["k1"]["status"] = "team_running"
+
+SU.wire(team_check=step_live)
+turn = dict(turn_context.make("team", chat_id="t1"), owner_request=req("leader:tu_owner#op0"), team_agent="a1",
+            execution={"team_id": "t1", "task_id": "k1", "job_revision": 1, "role": "member"})
+check("lượt nhóm có owner_request, việc còn chạy: owner_turn nhận", SU.owner_turn(turn) and turn["la_chu"] is False)
+TASKS["k1"]["status"] = "cancelled"
+check("lượt nhóm có owner_request nhưng việc vừa bị huỷ: owner_turn từ chối", not SU.owner_turn(turn))
+TASKS["k1"]["status"] = "team_running"
 check("lượt nhóm không có: owner_turn từ chối", not SU.owner_turn(turn_context.make("team", chat_id="t1")))
 
 src = (ROOT / "server" / "team_runner.py").read_text(encoding="utf-8")
