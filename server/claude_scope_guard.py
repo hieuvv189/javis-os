@@ -36,7 +36,7 @@ def refusal() -> dict:
     return bot_tool_scope.native_refusal()
 
 
-def _da_boc(fn, mark) -> bool:
+def _already_wrapped(fn, mark) -> bool:
     """Is `mark` anywhere in the wrapper chain? `ClaudeSDK.query` carries several wrappers
     (claude_exit_reason too) and each wraps the one before it, so the outermost function does not
     carry the marks underneath it. Reading only the outermost would make every install() here wrap
@@ -54,7 +54,7 @@ def install() -> bool:
     """Wrap `ClaudeSDK.query` once. Idempotent across the whole wrapper chain."""
     import claude_sdk_engine as eng
     cls = eng.ClaudeSDK
-    if _da_boc(cls.query, _MARK):
+    if _already_wrapped(cls.query, _MARK):
         return True
     original = cls.query
 

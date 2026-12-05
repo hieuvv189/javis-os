@@ -33460,8 +33460,8 @@ async def chatbots_create(name: str = Form(...), agent_slug: str = Form(...),
         "icon": icon, "token": token, "bot_username": bot_username, "handoff_to": handoff_to,
         "nguon_tra_loi": nguon_tra_loi, "muc_quyen": muc_quyen, "xac_nhan_rui_ro": ack,
         "channel": channel,
-        # Giới hạn công cụ (bot_tool_scope): tên công cụ cách nhau bằng dấu phẩy, hoặc một mảng JSON.
-        # Rỗng = KHÔNG giới hạn, như mọi bot trước nay. Tên không hợp lệ thì từ chối cả việc tạo.
+        # Tool scope (bot_tool_scope): tool names separated by commas, or a JSON array.
+        # Empty = no scope (unrestricted, like all bots before). Invalid names reject the whole create.
         "tool_allowlist": tool_allowlist,
         # Tài khoản kênh (0.61.0): chọn tài khoản có sẵn ở tab Tài khoản bot, hoặc dán token mới (ở trên).
         "account_ids": account_ids, "account_label": account_label,

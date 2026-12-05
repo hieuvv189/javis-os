@@ -334,9 +334,9 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
             claude_cli.claude_engine(**kwargs)
         self.assertEqual(depth(), settled)
         import claude_scope_guard
-        self.assertTrue(claude_scope_guard._da_boc(ClaudeSDK.query, claude_scope_guard._MARK))
+        self.assertTrue(claude_scope_guard._already_wrapped(ClaudeSDK.query, claude_scope_guard._MARK))
         import claude_exit_reason
-        self.assertTrue(claude_scope_guard._da_boc(ClaudeSDK.query, claude_exit_reason._MARK))
+        self.assertTrue(claude_scope_guard._already_wrapped(ClaudeSDK.query, claude_exit_reason._MARK))
 
     async def test_plugin_handler_outside_scope_never_runs(self):
         import plugins_host
