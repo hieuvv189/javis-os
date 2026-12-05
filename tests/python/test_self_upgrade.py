@@ -23,6 +23,9 @@ import os
 import tempfile
 from pathlib import Path
 
+# This suite covers the upstream default; deployment targets have a dedicated suite.
+os.environ.pop("JAVIS_SOURCE_REPO", None)
+os.environ.pop("JAVIS_IMAGE_SOURCE", None)
 os.environ["JAVIS_STATE_DIR"] = tempfile.mkdtemp(prefix="javis-self-upgrade-")
 
 import mcp_hub  # noqa: E402

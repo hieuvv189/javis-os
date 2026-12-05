@@ -103,17 +103,19 @@ async def _status(args, ctx, turn) -> str:
     try:
         src = await asyncio.to_thread(SU.source_status, _sid(args, ctx, turn), root)
         if not src["connected"]:
-            lines.append(f"Javis's code ({SU.SOURCE_REPO}): GitHub not connected. To fix Javis itself, send the "
+            lines.append(f"Javis's code ({src['repo']}): GitHub not connected. To fix Javis itself, send the "
                          "developer a bug report with op=report (needs no connection).")
         elif src["attached"]:
             a = src["attached"]
             lines.append(f"Mã nguồn Javis đã gắn vào chat này: {a.get('worktree') or a.get('clone')} "
                          f"(nhánh {a.get('branch') or '?'}).")
         elif src.get("can_write"):
-            lines.append(f"Mã nguồn Javis ({SU.SOURCE_REPO}): GitHub đã kết nối, chưa gắn vào chat này (op=source).")
+            lines.append(f"Mã nguồn Javis ({src['repo']}): GitHub đã kết nối, chưa gắn vào chat này (op=source).")
         else:
-            lines.append(f"Javis's code ({SU.SOURCE_REPO}): this install cannot write to it. To fix Javis itself, "
+            lines.append(f"Javis's code ({src['repo']}): this install cannot write to it. To fix Javis itself, "
                          "send the developer a bug report with op=report, do not edit code here.")
+    except SU.ImproveError as ex:
+        lines.append(f"ERROR: {ex}")
     except Exception as ex:  # noqa: BLE001 - status never fails because GitHub is unreachable
         lines.append(f"Mã nguồn Javis: chưa đọc được trạng thái GitHub ({type(ex).__name__}).")
     return "\n".join(lines)
@@ -180,7 +182,7 @@ async def _run(args, ctx) -> str:
             sid = _sid(args, ctx, turn)
             got = await asyncio.to_thread(SU.attach_source, sid, root)
             if got.get("report"):
-                return (f"Not attached: this install cannot write to {SU.SOURCE_REPO}, only its developer can, so "
+                return (f"Not attached: this install cannot write to {got['repo']}, only its developer can, so "
                         "do NOT edit Javis's code here (it could never be sent). Turn the request into a report for "
                         "the developer instead: find the cause if you can (the code installed on this machine, or "
                         "the public repo), then call javis_improve op=report with title (one line) and body (what "
@@ -188,7 +190,7 @@ async def _run(args, ctx) -> str:
                         "a diff only if short). Hand the person the link it returns.")
             a = got["attached"]
             return "\n".join(x for x in [
-                f"Đã gắn mã nguồn Javis ({SU.SOURCE_REPO}) vào chat này.",
+                f"Đã gắn mã nguồn Javis ({got['repo']}) vào chat này.",
                 f"Thư mục làm việc: {a.get('worktree') or a.get('clone')} (nhánh {a.get('branch') or '?'}, gốc "
                 f"{a.get('base_branch') or 'main'}).",
                 got.get("note") or "",

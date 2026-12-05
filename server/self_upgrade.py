@@ -36,7 +36,7 @@ from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from config import STATE_DIR
 
-SOURCE_REPO = "blogminhquy/javis-os"        # the repo every install updates from (updater.release_source)
+SOURCE_REPO = "blogminhquy/javis-os"        # default source and upstream issue-report destination
 STORE_DIR = STATE_DIR / "self_upgrade"
 OWNER_SCHEDULED = ("kanban", "reminder")     # background work the owner set up runs with the owner's word
 MAX_CHARS = 200_000
@@ -341,21 +341,55 @@ def history(brain_root: str, limit: int = 10) -> list:
 
 # ── Javis's own code ───────────────────────────────────────────────────────────────────────────────────────────────
 
+def source_repo() -> str:
+    """Resolve the write target from host configuration, never from tool arguments or chat text.
+
+    Explicit source configuration wins. GHCR images use owner/repository; the official mirror and native
+    installs keep the upstream default. Unknown or malformed image sources fail closed, not back to upstream.
+    This chooses a target only: can_write_source still asks GitHub for push permission on that repository.
+    """
+    explicit = os.getenv("JAVIS_SOURCE_REPO", "").strip()
+    image = os.getenv("JAVIS_IMAGE_SOURCE", "").strip()
+    if explicit:
+        repo = explicit
+    elif not image:
+        return SOURCE_REPO
+    else:
+        match = re.fullmatch(
+            r"([^:@\s]+)(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-fA-F0-9]{64})?", image)
+        base = match.group(1) if match else ""
+        if base == "git.javisos.com/javis-os":
+            return SOURCE_REPO
+        if not base.startswith("ghcr.io/"):
+            raise ImproveError(_c(
+                "Không xác định được repo nguồn từ JAVIS_IMAGE_SOURCE; đặt JAVIS_SOURCE_REPO dạng owner/repo.",
+                "Cannot resolve the source repository from JAVIS_IMAGE_SOURCE; set JAVIS_SOURCE_REPO to owner/repo."))
+        repo = base[len("ghcr.io/"):]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repo):
+        raise ImproveError(_c(
+            "Repo nguồn không hợp lệ; đặt JAVIS_SOURCE_REPO dạng owner/repo.",
+            "Invalid source repository; set JAVIS_SOURCE_REPO to owner/repo."))
+    return repo
+
+
 def source_status(sid: str, brain_root: str) -> dict:
-    """Is GitHub connected, and is the official repo attached to this chat (with its worktree)?"""
+    """Is GitHub connected, and is the configured repo attached to this chat (with its worktree)?"""
+    repo = source_repo()
     import github_repos
     st = github_repos.status()
     attached = None
     if sid:
         for r in github_repos.session_repos(sid, brain_root):
-            if str(r.get("full_name") or "").lower() == SOURCE_REPO.lower():
+            if str(r.get("full_name") or "").lower() == repo.lower():
                 attached = r
-    return {"repo": SOURCE_REPO, "connected": bool(st.get("connected")), "has_git": bool(st.get("has_git")),
+    return {"repo": repo, "connected": bool(st.get("connected")), "has_git": bool(st.get("has_git")),
             "attached": attached, "can_write": bool(attached) or can_write_source()}
 
 
 def can_write_source() -> bool:
-    """True only when GitHub says the connected account may push to the official repo, i.e. a maintainer's install.
+    """True only when GitHub says the connected account may push to the configured repo.
+
+    Configuration selects the target; it never grants permission.
 
     Every install ships `op=source`, so before 2026-11-20 a user's Javis cloned the public repo, edited it for a whole
     turn and then failed the push with "account X cannot write to blogminhquy/javis-os". Owner, 20/11/2026: keep the
@@ -363,22 +397,23 @@ def can_write_source() -> bool:
     the model writes a bug report instead (`report_url`). Not connected, or GitHub not answering who may push
     (`permissions` missing, 401/403/404), counts as no. Any other failure (network) raises, so a maintainer whose
     GitHub hiccups is told to retry rather than handed a report link."""
+    repo = source_repo()
     import github_repos
     from github_api import GitHubError
     if not github_repos.status().get("connected"):
         return False
     try:
-        meta = github_repos.client().repo(SOURCE_REPO)
+        meta = github_repos.client().repo(repo)
     except GitHubError as e:
         if e.status in (401, 403, 404):
             return False
-        raise ImproveError(_c(f"Không hỏi được GitHub về {SOURCE_REPO}: {e}. Thử lại sau ít phút.",
-                              f"Could not ask GitHub about {SOURCE_REPO}: {e}. Try again in a few minutes."))
+        raise ImproveError(_c(f"Không hỏi được GitHub về {repo}: {e}. Thử lại sau ít phút.",
+                              f"Could not ask GitHub about {repo}: {e}. Try again in a few minutes."))
     except github_repos.RepoError:
         return False
     except Exception as e:  # noqa: BLE001 - network and the like
-        raise ImproveError(_c(f"Không hỏi được GitHub về {SOURCE_REPO} ({type(e).__name__}). Thử lại sau ít phút.",
-                              f"Could not ask GitHub about {SOURCE_REPO} ({type(e).__name__}). Try again in a few "
+        raise ImproveError(_c(f"Không hỏi được GitHub về {repo} ({type(e).__name__}). Thử lại sau ít phút.",
+                              f"Could not ask GitHub about {repo} ({type(e).__name__}). Try again in a few "
                               "minutes."))
     return (meta.get("permissions") or {}).get("push") is True
 
@@ -413,20 +448,21 @@ def report_url(title: str, body: str, version: str = "") -> str:
 
 
 def attach_source(sid: str, brain_root: str) -> dict:
-    """Attach the official repo to this chat next to whatever it already has. Returns its row (worktree, branch).
+    """Attach the configured repo to this chat next to whatever it already has. Returns its row (worktree, branch).
 
     Only on an install that can push to it (`can_write_source`). Anywhere else nothing is cloned and the answer is
     `{"report": True}`: the model writes a bug report with `report_url` instead of editing code it can never send."""
+    repo = source_repo()
     import github_repos
     if not sid:
         raise ImproveError(_c("Chỉ gắn được trong một khung chat web (chưa rõ mã phiên).",
                               "Only inside a web chat (no session id)."))
     if not can_write_source():
-        return {"repo": SOURCE_REPO, "report": True, "attached": None}
+        return {"repo": repo, "report": True, "attached": None}
     have = [r["full_name"] for r in github_repos.session_repos(sid, brain_root) if r.get("full_name")]
-    if SOURCE_REPO.lower() not in {h.lower() for h in have}:
+    if repo.lower() not in {h.lower() for h in have}:
         try:
-            github_repos.attach(sid, brain_root, brain_root, have + [SOURCE_REPO])
+            github_repos.attach(sid, brain_root, brain_root, have + [repo])
         except github_repos.RepoError as e:
             raise ImproveError(str(e))
     got = source_status(sid, brain_root)
