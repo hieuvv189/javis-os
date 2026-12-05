@@ -1453,6 +1453,15 @@ class TeamStore:
                           "updated_at) VALUES(?,?,?,?,'queued',?,?)", (team_id, int(message_id), key, i, now, now))
         return self.replies_of(team_id, message_id)
 
+    def reply_by_turn(self, team_id: str, turn_id: str) -> Optional[dict]:
+        """The reply row a turn answered (team_replies.turn_id), or None when the turn was no reply."""
+        if not str(turn_id or "").strip():
+            return None
+        with closing(self._conn()) as c:
+            r = c.execute("SELECT * FROM team_replies WHERE team_id=? AND turn_id=? LIMIT 1",
+                          (team_id, str(turn_id))).fetchone()
+        return dict(r) if r else None
+
     def replies_of(self, team_id: str, message_id: int) -> list:
         with closing(self._conn()) as c:
             rows = c.execute("SELECT * FROM team_replies WHERE team_id=? AND message_id=? ORDER BY seq",

@@ -2923,7 +2923,10 @@ class TeamRunner:
                "tools": None if tool_turn else [], "tool_turn": tool_turn, "work_mode": work_mode,
                # 16/11/2026: outside actions of a tool step are recorded once per step chain, so the step can run again
                # after a restart without repeating them (the host puts this in the turn's `job`, see once_key).
-               "once_key": once_key(task["id"], step) if tool_turn and step else ""}
+               "once_key": once_key(task["id"], step) if tool_turn and step else "",
+               # A tool step of a job the owner asked for in this team: the host-traced id of that owner message, so an
+               # owner-only tool (javis_improve) accepts the step. 0 for every other turn.
+               "owner_request": self._owner_request(team, task) if tool_turn else 0}
         return {"pre": "done", "engine": str(engine or ""), "model": str(model or ""), "fn": fn, "req": req,
                 "tool_key": self._work_key(team) if tool_turn else ""}
 
@@ -3043,7 +3046,8 @@ class TeamRunner:
                 gate = team_gate.open_gate(self.approvals, team_id, task_id or "", step_id or "")
                 req["team_gate"] = gate.gate_id
                 ctx_tok = turn_context.bind(turn_context.make("team", chat_id=team_id, team_gate=gate.gate_id,
-                                                              provider=prep["engine"]))
+                                                              provider=prep["engine"],
+                                                              owner_request=req.get("owner_request") or 0))
             try:
                 limit = self.turn_timeout if role in REPLY_ROLES else self.step_timeout
                 async with contextlib.AsyncExitStack() as held:
@@ -3383,6 +3387,33 @@ class TeamRunner:
             if got:
                 return got
         return [task["assignee_key"]] if task.get("assignee_key") else []
+
+    def _owner_request(self, team: dict, task: Optional[dict]) -> int:
+        """Id of the owner's message in this team that `task` traces back to, 0 when it does not. Read from stored rows
+        only, never from model output: `msg:` (the owner assigned it), `chat:` (a member opened it answering the owner)
+        and `leader:<turn>#opN` (the leader opened it in its reply to the owner). Jobs from a proposal, Auto, a mandate
+        or a leader turn that answered no owner message get 0. The message must sit in this team's own session and be
+        written by the owner (`author_kind == 'owner'`)."""
+        if not task or task.get("team_id") != team.get("team_id") or not team.get("session_id"):
+            return 0
+        src = str(task.get("source_ref") or "")
+        sid, mid = team["session_id"], 0
+        try:
+            if src.startswith(("msg:", "chat:")):
+                _, got_sid, got_mid = src.split(":", 2)
+                if got_sid != sid or not got_mid.isdigit():
+                    return 0
+                mid = int(got_mid)
+            elif src.startswith("leader:"):
+                turn_id = src[len("leader:"):].split("#", 1)[0]
+                row = self.teams.reply_by_turn(team["team_id"], turn_id)
+                mid = int((row or {}).get("message_id") or 0)
+            if mid <= 0:
+                return 0
+            msg = self.sessions.team_message(sid, mid)
+        except Exception:  # noqa: BLE001 - a lookup that fails proves nothing: not the owner
+            return 0
+        return mid if msg and msg.get("author_kind") == "owner" else 0
 
     def _source_id(self, task: dict) -> list:
         parts = str(task.get("source_ref") or "").split(":")

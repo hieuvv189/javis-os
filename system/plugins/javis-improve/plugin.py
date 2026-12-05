@@ -17,7 +17,8 @@ Ops:
   there. It never starts an update (owner, 23/11/2026: no self-update, the person updates from the Update page).
 
 Only a turn the owner started may save, undo or attach the source (`self_upgrade.owner_turn`): the owner's own
-chat, or a Kanban job or reminder they set up. Auto's wake-ups and customer bots get a refusal and may only suggest.
+chat, a Kanban job or reminder they set up, or a team step whose job the host traced back to a message the owner wrote in
+that team. Auto's wake-ups and customer bots get a refusal and may only suggest.
 Owner only: `mcp_hub.OWNER_ONLY_TOOLS` lists it, so a customer-facing bot never sees it.
 """
 from __future__ import annotations
@@ -28,7 +29,8 @@ import time
 import self_upgrade as SU
 
 OPS = ("status", "save", "undo", "history", "source", "report", "update")
-_REFUSE = ("ERROR: chỉ làm khi CHỦ yêu cầu trực tiếp (chat của chủ, hay việc Kanban hoặc nhắc hẹn chủ đã giao). Lượt tự "
+_REFUSE = ("ERROR: chỉ làm khi CHỦ yêu cầu trực tiếp (chat của chủ, việc Kanban hoặc nhắc hẹn chủ đã giao, hay bước việc "
+           "nhóm mở từ tin của chủ trong nhóm). Lượt tự "
            "thức của Auto và bot nói với khách không tự sửa chính nó hay hệ thống: hãy đề xuất cho chủ trong tin nhắn.")
 
 

@@ -63,6 +63,16 @@ check("việc Kanban hay nhắc hẹn chủ đã giao: được", SU.owner_turn(
 check("lượt tự thức của Auto: không", not SU.owner_turn({"kenh": "pulse", "chat_id": "web:s"}))
 check("bot nói với khách: không", not SU.owner_turn({"kenh": "zalo", "la_chu": False}))
 check("không có lượt (loop, engine không mang khoá): không", not SU.owner_turn(None) and not SU.owner_turn({}))
+check("bước việc nhóm lần về tin của chủ (owner_request): được",
+      SU.owner_turn({"kenh": "team", "chat_id": "t1", "owner_request": 17598}))
+check("bước việc nhóm không lần được về tin của chủ: không",
+      not SU.owner_turn({"kenh": "team", "chat_id": "t1"}) and not SU.owner_turn({"kenh": "team", "owner_request": 0})
+      and not SU.owner_turn({"kenh": "team", "owner_request": "x"}))
+check("owner_request chỉ có nghĩa trong lượt nhóm", not SU.owner_turn({"kenh": "zalo", "owner_request": 5})
+      and not SU.owner_turn({"kenh": "pulse", "owner_request": 5}))
+check("turn_context.make mang owner_request, mặc định 0",
+      turn_context.make("team", chat_id="t1", owner_request=9)["owner_request"] == 9
+      and turn_context.make("team")["owner_request"] == 0 and turn_context.make("team")["la_chu"] is False)
 
 # ═════ được sửa gì ═════
 for p, kind in (("agents/lan.md", "agent"), ("skills/viet-email/SKILL.md", "skill"), ("workflows/bao-cao.md", "workflow"),
