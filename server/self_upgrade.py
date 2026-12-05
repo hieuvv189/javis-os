@@ -68,14 +68,24 @@ def _c(vi: str, en: str) -> str:
 # ── who may ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def owner_turn(turn: Optional[dict]) -> bool:
-    """A turn the owner started: the owner's own surface, or background work the owner set up. No turn at all (loops,
-    Auto's wake-ups, engines that cannot carry the key) is nobody, never the owner."""
+    """A turn the owner started: the owner's own surface, background work the owner set up, or a team step whose job
+    the host traced back to a message the owner wrote in that team (`owner_request`, set by the team runner). No turn
+    at all (loops, Auto's wake-ups, engines that cannot carry the key) is nobody, never the owner.
+
+    `owner_request` is a plain turn field the host adds next to the turn_context.make keys (that module is pinned byte
+    for byte): the id of the owner's team message the step works for, 0 or absent elsewhere. Never from model output."""
     t = turn or {}
     if not t:
         return False
     if t.get("la_chu"):
         return True
-    return str(t.get("kenh") or "") in OWNER_SCHEDULED
+    channel = str(t.get("kenh") or "")
+    if channel == "team":
+        try:
+            return int(t.get("owner_request") or 0) > 0
+        except (TypeError, ValueError):
+            return False
+    return channel in OWNER_SCHEDULED
 
 
 # ── where ───────────────────────────────────────────────────────────────────────────────────────────────────────────

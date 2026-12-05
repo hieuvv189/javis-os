@@ -35392,6 +35392,12 @@ def _team_engine_for(team, agent_key, role):
         # on the turn's `job`), so the step can run again after a restart without sending or posting twice.
         if req.get("once_key"):
             ambient["job"] = str(req["once_key"])
+        # Host-traced owner message behind this team step (team_runner._owner_request), 0 when none. Set here, never
+        # inherited: an ambient turn from somewhere else must not lend its owner request to a team step.
+        try:
+            ambient["owner_request"] = max(0, int(req.get("owner_request") or 0)) if ambient.get("kenh") == "team" else 0
+        except (TypeError, ValueError):
+            ambient["owner_request"] = 0
         ambient["execution"] = turn_context.execution_metadata({
             "team_id": req.get("team_id"), "task_id": req.get("task_id"), "step_id": req.get("step_id"),
             "turn_id": req.get("turn_id"), "attempt": req.get("attempt"), "job_revision": req.get("job_revision"),
