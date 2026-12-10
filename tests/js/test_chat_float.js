@@ -23,7 +23,7 @@ function check(name, cond) {
 }
 
 // ---- 1. Wiring ----
-check("index.html loads chat-float.js", /<script src="\/static\/chat-float\.js\?v=\d+"><\/script>/.test(html));
+check("index.html loads chat-float.js after load (outside the start-up budget)", /s\.src="\/static\/chat-float\.js\?v=\d+"/.test(html) && !/<script src="\/static\/chat-float/.test(html));
 const swapAt = con.indexOf("const swap = () => {");
 check("navigateTo closes the floating chat BEFORE the old page leaves",
   swapAt > -1 && con.indexOf("JavisChatFloat.close()", swapAt) > -1 &&
