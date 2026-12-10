@@ -8330,5 +8330,9 @@
   "brw.copy_empty": "No text is selected on the page.",
   "brw.copy_title": "Copy text",
   "brw.copy_manual": "The browser does not allow copying automatically, copy this text:",
-  "brw.net_error": "Lost the connection to Javis, try again later."
+  "brw.net_error": "Lost the connection to Javis, try again later.",
+  "chatfloat.open": "Chat with Javis",
+  "chatfloat.title": "Javis",
+  "chatfloat.full": "Open the full Chat page",
+  "chatfloat.close": "Close"
 }

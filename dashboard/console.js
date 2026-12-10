@@ -443,6 +443,8 @@
     // A page holding unsaved edits (the mascot menu card) asks first: OK drops them, Cancel stays on the page.
     if (window.JavisLeaveGuard && !window.JavisLeaveGuard.ok()) return;
     const swap = () => {
+      // The floating chat (chat-float.js) may hold the chat nodes: give them back before any page can borrow them.
+      try { if (window.JavisChatFloat) window.JavisChatFloat.close(); } catch (e) {}
       const leave = _pageLeave; _pageLeave = null;
       if (leave) { try { leave(); } catch (e) {} }   // dọn trang cũ trước khi thay nội dung
       // (Trước 0.12.4 ở đây còn một nhát thu lớp chat phóng to. Lớp nổi đó đã bỏ - phóng to
@@ -683,6 +685,8 @@
     // This visit's first read of each page key may come from the last visit's copy (fetch-gop.js, 2026-11-08).
     try { if (window.JavisFetchGop && window.JavisFetchGop.pageStart) window.JavisFetchGop.pageStart(id); } catch (e) {}
     _pageTouched = false;
+    // A redraw or brain switch can reach here without navigateTo: the floating chat gives the chat nodes back first.
+    try { if (window.JavisChatFloat) window.JavisChatFloat.close(); } catch (e) {}
     // Cả đổi TAB trong Cài đặt cũng thay cviewBody. Trả node tĩnh về trước khi tháo nó.
     parkQuickSet();
     // Thay #cviewBody bằng node MỚI mỗi lần đổi trang: renderer async của trang CŨ (đang await

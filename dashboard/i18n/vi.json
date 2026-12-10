@@ -8330,5 +8330,9 @@
   "brw.copy_empty": "Chưa chọn chữ nào trên trang.",
   "brw.copy_title": "Sao chép chữ",
   "brw.copy_manual": "Trình duyệt không cho chép tự động, bạn chép đoạn này:",
-  "brw.net_error": "Mất kết nối tới Javis, thử lại sau."
+  "brw.net_error": "Mất kết nối tới Javis, thử lại sau.",
+  "chatfloat.open": "Trò chuyện với Javis",
+  "chatfloat.title": "Javis",
+  "chatfloat.full": "Mở trang Trò chuyện đầy đủ",
+  "chatfloat.close": "Đóng"
 }

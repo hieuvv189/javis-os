@@ -1,0 +1,15 @@
+name: Bài viết Zalo OA
+name_en: "Zalo OA articles"
+slug: zalo-oa-posts
+version: 1.0.0
+description: Đăng bài viết và bài video lên trang Zalo Official Account đã nối ở trang Chatbot (Tài khoản bot), xem danh sách bài và xoá bài. Bìa bài phải là link ảnh công khai; video lấy từ file trong vault hoặc link http(s).
+description_en: "Publishes articles and video posts on the Zalo Official Account connected on the Chatbot page, lists posts and deletes them. The cover must be a public image URL; the video comes from a vault file or an http(s) URL."
+author: Javis (bundled)
+enabled: true
+min_mode: full
+tools:
+  - zalo_oa_posts
+  - zalo_oa_post_article
+  - zalo_oa_post_video
+  - zalo_oa_post_remove
+hooks: []
