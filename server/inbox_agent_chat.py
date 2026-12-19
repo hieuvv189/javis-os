@@ -46,6 +46,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import agent_avatar
@@ -67,6 +68,9 @@ STATE_KEY = "agent_chat"
 MAX_RULE_STATES = 200
 MAX_FILES = 10
 FILES_HEAD = "Files the owner attached to this message"
+PHOTOS_MAX = 4                         # customer photos fetched into the brain per turn, newest first
+PHOTO_FETCH_S = 25                     # per photo; a photo that will not come only loses its path, never the turn
+PHOTO_DIR = "inbox-anh"                # attachments/<this>/<conversation id>/<message id>.<ext>
 
 _FENCE_RE = re.compile(r"```[ \t]*(" + REPLY_FENCE + "|" + RULE_FENCE + r")[ \t]*\n([\s\S]*?)\n?```", re.IGNORECASE)
 _busy: set = set()
@@ -243,20 +247,23 @@ def _who(m: dict, conv: dict, bot_name: str) -> str:
     return "System"
 
 
-def _message_line(m: dict, conv: dict, bot_name: str) -> str:
+def _message_line(m: dict, conv: dict, bot_name: str, photos: Optional[Dict[int, str]] = None) -> str:
     when = time.strftime("%d/%m %H:%M", time.localtime(float(m.get("created_at") or 0) or time.time()))
     kind = str(m.get("message_type") or "text")
     text = conversations.chu_thich_anh(m.get("text")) if kind == "image" else m.get("text")
     body = _clip(text, MESSAGE_CLIP) or f"[{kind}]"
     if kind not in ("text", ""):
         body = f"[{kind}] " + body if not body.startswith("[") else body
+    photo = (photos or {}).get(int(m.get("id") or 0))
+    if photo:
+        body += f" (photo file: {photo})"
     # One line per message, and never "]\n\n" inside: that pair ends the block for every reader that strips it.
     return f"- {when} {_who(m, conv, bot_name)}: {body}".replace("]\n\n", "] ")
 
 
 def context_block(conv: dict, msgs: List[dict], profile: str, rules: List[str], agent: dict, full: bool,
                   chat_rules: Optional[List[str]] = None, files: Optional[List[str]] = None,
-                  only_files: bool = False) -> str:
+                  only_files: bool = False, photos: Optional[Dict[int, str]] = None) -> str:
     """The `[CUSTOMER CHAT: ...]` block in front of the owner's words. `full=False`: the chat did not change since the
     agent's last turn here, so it is not sent again. `files`: absolute paths the owner attached to this message
     (already checked to be uploads); `only_files`: the owner sent them without a word."""
@@ -287,12 +294,21 @@ def context_block(conv: dict, msgs: List[dict], profile: str, rules: List[str], 
                          + "\n".join("- " + _clip(r, 300) for r in chat_rules[-RULES_IN_BLOCK:]))
         if msgs:
             lines.append(f"The customer chat, last {len(msgs)} messages, oldest first:\n"
-                         + "\n".join(_message_line(m, conv, agent.get("bot_name") or "") for m in msgs))
+                         + "\n".join(_message_line(m, conv, agent.get("bot_name") or "", photos) for m in msgs))
+            if photos:
+                lines.append("Photos the customer sent are saved in the brain at the \"photo file\" paths above. Before "
+                             "answering about one, look at it: open the file with your own image reading, or call "
+                             "javis_describe_image with images=[that path]. Never say a photo cannot be read before "
+                             "trying that.")
         else:
             lines.append("The customer chat has no messages yet.")
     else:
         lines.append("No new message in the customer chat since your last answer here; the chat above in this "
                      "conversation is still current.")
+        if photos:
+            lines.append("Photos the customer sent in that chat, saved in the brain (look at one with your own image "
+                         "reading or javis_describe_image before answering about it):\n"
+                         + "\n".join("- " + p for p in photos.values()))
     draft = (((conv or {}).get("metadata") or {}).get("draft") or {})
     if isinstance(draft, dict) and str(draft.get("text") or "").strip():
         lines.append("Waiting in the reply box, not sent yet: " + _clip(draft.get("text"), 500))
@@ -304,6 +320,44 @@ def context_block(conv: dict, msgs: List[dict], profile: str, rules: List[str], 
                         if only_files else "") + "):\n"
                      + "\n".join("- " + str(f).replace("\n", " ") for f in files))
     return "\n\n".join(lines).replace("]\n\n", "] \n\n") + "]\n\n"
+
+
+def _photo_url(m: dict) -> str:
+    meta = m.get("metadata") or {}
+    if not isinstance(meta, dict):
+        return ""
+    return str(meta.get("image_url") or meta.get("mediaUrl") or "").strip()
+
+
+async def customer_photos(conv: dict, msgs: List[dict], root: str) -> Dict[int, str]:
+    """{message id: path relative to the brain} for the newest customer photos of `msgs`. The context block used to give
+    the agent only "[image]", so in the panel it could not see what the customer sent, though the bot itself could
+    (fixed 2026-12-19). Each photo is fetched once into attachments/inbox-anh/<chat>/ and reused on later turns."""
+    out: Dict[int, str] = {}
+    want = [m for m in msgs if m.get("sender_type") == "customer" and str(m.get("message_type") or "") == "image"
+            and _photo_url(m)][-PHOTOS_MAX:]
+    if not want or not root:
+        return out
+    try:
+        import image_gen
+        import image_vision
+        vault = Path(root)
+        folder = image_gen._attachments_dir(vault) / PHOTO_DIR / str(int((conv or {}).get("id") or 0))
+    except Exception as e:      # noqa: BLE001 - no photos is the old behaviour, never a failed turn
+        print(f"[inbox agent chat] photos: {type(e).__name__}: {e}", file=sys.stderr)
+        return out
+    for m in want:
+        mid = int(m.get("id") or 0)
+        try:
+            # fetch_image reuses the copy an earlier turn saved under the same name
+            saved, why = await asyncio.wait_for(image_vision.fetch_image(_photo_url(m), folder, str(mid)), PHOTO_FETCH_S)
+            if not saved:
+                print(f"[inbox agent chat] photo {mid}: {why}", file=sys.stderr)
+                continue
+            out[mid] = Path(saved).resolve().relative_to(vault.resolve()).as_posix()
+        except Exception as e:      # noqa: BLE001
+            print(f"[inbox agent chat] photo {mid}: {type(e).__name__}: {e}", file=sys.stderr)
+    return out
 
 
 def strip_context(text: str) -> str:
@@ -530,7 +584,8 @@ async def turn(conv_id: int, text: str, progress: Optional[Callable[[str], Await
         full = not sid or int(st.get("seen") or -1) != last_id
         rules = _rules_of(agent)
         mine = [str(r.get("text") or "") for r in conversations.taught_rules(conv)]
-        block = context_block(conv, msgs, _profile_of(conv), rules, agent, full, mine, attached, not words)
+        photos = await customer_photos(conv, msgs, agent["root"])
+        block = context_block(conv, msgs, _profile_of(conv), rules, agent, full, mine, attached, not words, photos)
         chat_key = f"inbox:{conv['id']}"
         meta = {"chat_id": chat_key, "session_id": sid, "user_name": "owner"}
         ag = {"brain": agent["root"], "slug": agent["slug"]}
