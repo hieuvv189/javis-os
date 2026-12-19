@@ -408,6 +408,42 @@ r = cl.post(f"/conversations/{conv}/agent-chat", data={"text": "Tiếp nhé"})
 check("after a Stop the next turn runs and reads the whole customer chat again",
       r.status_code == 200 and "Còn hàng không shop" in CALLS[-1]["text"], CALLS[-1]["text"][:300])
 
+# ---- customer photos (2026-12-19): the block gave only "[image]", so the agent could not see what was sent ----
+import image_vision  # noqa: E402
+_FETCHED = []
+
+
+async def _fake_fetch(url, dest_dir, stem, max_bytes=0):
+    _FETCHED.append(url)
+    if "hong" in url:
+        return None, "404"
+    dest_dir = Path(dest_dir); dest_dir.mkdir(parents=True, exist_ok=True)
+    f = dest_dir / f"{stem}.jpg"; f.write_bytes(b"\xff\xd8\xff")
+    return f, ""
+
+_real_fetch = image_vision.fetch_image
+image_vision.fetch_image = _fake_fetch
+_pc = {"id": 4242}
+_pm = [{"id": 7, "sender_type": "customer", "message_type": "image", "text": "Giá bao nhiêu", "created_at": 1,
+        "metadata": {"image_url": "https://photo.example/a.jpg"}},
+       {"id": 8, "sender_type": "customer", "message_type": "image", "text": "", "created_at": 2,
+        "metadata": {"image_url": "https://photo.example/hong.jpg"}},
+       {"id": 9, "sender_type": "ai", "message_type": "image", "text": "", "created_at": 3,
+        "metadata": {"image_url": "https://photo.example/bot.jpg"}},
+       {"id": 10, "sender_type": "customer", "message_type": "text", "text": "Tưa", "created_at": 4, "metadata": {}}]
+ph = asyncio.run(iac.customer_photos(_pc, _pm, str(BRAIN)))
+check("a customer photo is saved in the brain and keyed by its message", ph == {7: "attachments/inbox-anh/4242/7.jpg"}
+      and (BRAIN / ph.get(7, "x")).exists(), ph)
+check("the bot's own photos are not fetched", "https://photo.example/bot.jpg" not in _FETCHED, _FETCHED)
+_blk = iac.context_block(_pc, _pm, "", [], {"bot_name": "Kim Khí"}, True, photos=ph)
+check("the block gives the agent the photo path and tells it to look",
+      "(photo file: attachments/inbox-anh/4242/7.jpg)" in _blk and "javis_describe_image" in _blk, _blk[-600:])
+check("a photo that would not download keeps the old line", "[image]" in _blk and "hong" not in _blk)
+_blk = iac.context_block(_pc, _pm, "", [], {"bot_name": "Kim Khí"}, False, photos=ph)
+check("a turn with no new message still lists the photos", "attachments/inbox-anh/4242/7.jpg" in _blk, _blk)
+check("no photo, no photo line", "photo file" not in iac.context_block(_pc, _pm, "", [], {"bot_name": "Kim Khí"}, True))
+image_vision.fetch_image = _real_fetch
+
 # ---- pure helpers ----
 p = iac.parts_of("Chỉ chữ thôi")
 check("plain prose is one text part", p == [{"type": "text", "text": "Chỉ chữ thôi"}], p)
