@@ -16,6 +16,10 @@ JavaScript and could not be read):
     so the arguments are checked here before anything is sent.
   - description is required, 1 to 300 characters (-201 otherwise): the first paragraph, or the
     title for a video, stands in when none is given.
+  - Images Zalo fetches from a link (cover, body images, video avatar): every PNG of 1.7-2.5 MB
+    failed at verify with -200 "Upload media failed: Internal error processing exchangeToken",
+    while JPEGs around 650 KB went through (about 45 real posts, 2026-12-14 to 2026-12-23). So each
+    link is checked with a HEAD request first and a PNG or anything over 1 MB is refused.
 """
 from __future__ import annotations
 
@@ -75,13 +79,51 @@ def _need_public(name, value):
             "vào uploadUrl), rồi dùng publicUrl ở đây.")
 
 
+MAX_IMAGE = 1_000_000
+
+
 def _zerr(d):
     if not isinstance(d, dict):
         return "Zalo trả về dữ liệu lạ."
     msg = f"Zalo báo lỗi {d.get('error')}: {d.get('message')}"
     if "Too many failed" in str(d.get("message")):
         msg += ". Zalo đang tạm khoá vì thử sai nhiều lần, chờ vài phút rồi thử lại."
+    if "exchangeToken" in str(d.get("message")):
+        msg += (". Lỗi này đi kèm ảnh PNG hoặc ảnh trên 1 MB: đổi bìa, ảnh trong bài và ảnh đại diện "
+                "video sang JPG dưới 1 MB rồi đăng lại.")
     return msg
+
+
+async def _head(url):
+    """(status, content-type, size or None) of a public link."""
+    import httpx
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as c:
+        r = await c.head(url)
+    size = r.headers.get("content-length")
+    return r.status_code, r.headers.get("content-type", "").lower(), int(size) if str(size or "").isdigit() else None
+
+
+async def _check_images(urls):
+    """None when every link is a JPEG-like image under 1 MB, else the ERROR text.
+
+    Zalo downloads these itself and fails the post at verify when one is a PNG or a big file.
+    A link this server cannot reach is let through: Zalo may still reach it."""
+    for u in urls:
+        try:
+            st, ctype, size = await _head(u)
+        except Exception:
+            continue
+        name = u.split("?")[0].rsplit("/", 1)[-1]
+        if st >= 400:
+            return f"ERROR: link ảnh {name} không mở được (HTTP {st}). Tải ảnh lên lại rồi dùng link mới."
+        png = "png" in ctype or name.lower().endswith(".png")
+        if png or (size or 0) > MAX_IMAGE:
+            what = "là PNG" if png else "nặng"
+            mb = f" {size / 1_000_000:.1f} MB" if size else ""
+            return (f"ERROR: ảnh {name} {what}{mb}. Zalo không đăng được bài có ảnh PNG hay ảnh trên 1 MB "
+                    "(báo -200 exchangeToken). Đổi sang JPG dưới 1 MB (vd ffmpeg -i a.png -q:v 3 a.jpg), "
+                    "tải lên lại rồi dùng link mới. Chưa gửi gì cho Zalo.")
+    return None
 
 
 async def _call(method, ep, tok, **kw):
@@ -162,6 +204,9 @@ async def _article(args, cctx=None):
            "description": (str(args.get("description") or "").strip() or str(paras[0]).strip())[:300],
            "cover": {"cover_type": "photo", "photo_url": args["cover"], "status": "show"},
            "body": body, "status": _status(args), "comment": "show"}
+    bad = await _check_images([args["cover"], *(args.get("images") or [])])
+    if bad:
+        return bad
     if _is_url(args.get("link_url")):
         req["action_link"] = {"type": "web_url", "label": str(args.get("link_label") or "Xem thêm")[:50],
                               "url": args["link_url"]}
@@ -231,7 +276,7 @@ async def _video(args, cctx=None):
     title = str(args.get("title") or "").strip()
     if not title or not args.get("video"):
         return "ERROR: cần title và video."
-    bad = _need_public("cover", args.get("cover"))
+    bad = _need_public("cover", args.get("cover")) or await _check_images([args["cover"]])
     if bad:
         return bad
     tok, err = await _token(acc)
@@ -264,7 +309,7 @@ async def _remove(args, cctx=None):
 
 
 _OA = {"type": "string", "description": "Tên hoặc id OA (bỏ trống nếu chỉ có 1 OA)"}
-_COVER = {"type": "string", "description": "Link ảnh bìa CÔNG KHAI http(s). Ảnh trong vault: đưa lên bằng zernio media_get_media_presigned_url trước, dùng publicUrl"}
+_COVER = {"type": "string", "description": "Link ảnh bìa CÔNG KHAI http(s), JPG dưới 1 MB (PNG hay ảnh nặng làm Zalo lỗi -200). Ảnh trong vault: đổi sang JPG, đưa lên bằng zernio media_get_media_presigned_url, dùng publicUrl"}
 _HIDDEN = {"type": "boolean", "description": "true = tạo bài ẩn để xem trước, chưa hiện trên OA"}
 
 
@@ -287,7 +332,7 @@ def register(ctx):
             "paragraphs": {"type": "array", "items": {"type": "string"}, "description": "Các đoạn nội dung"},
             "cover": _COVER,
             "description": {"type": "string", "description": "Mô tả ngắn (tuỳ chọn)"},
-            "images": {"type": "array", "items": {"type": "string"}, "description": "Link ảnh công khai chèn cuối bài (tuỳ chọn)"},
+            "images": {"type": "array", "items": {"type": "string"}, "description": "Link ảnh công khai chèn cuối bài, JPG dưới 1 MB (tuỳ chọn)"},
             "link_url": {"type": "string"}, "link_label": {"type": "string"},
             "author": {"type": "string"}, "hidden": _HIDDEN, "oa": _OA},
             "required": ["title", "paragraphs", "cover"]},
