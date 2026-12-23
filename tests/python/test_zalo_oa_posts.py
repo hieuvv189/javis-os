@@ -3,7 +3,7 @@
     python tests/run.py zalo_oa_posts
 
 No network: `_call` and the token are faked. Covers: the four tools and their min_mode, the
-create -> verify flow, the checks that run BEFORE Zalo is called (Zalo locks the OA for a while
+create -> verify flow, the image check (PNG or over 1 MB is refused), the checks that run BEFORE Zalo is called (Zalo locks the OA for a while
 after a few failed creates), the description Zalo requires, text escaping, video upload waiting
 for status 1, vault-only file access, and picking the OA when there are several.
 """
@@ -58,6 +58,11 @@ p._call = fake_call
 run = lambda co: asyncio.run(co)
 COVER = "https://cdn.example/c.jpg"
 
+heads = {}
+async def fake_head(url):
+    return heads.get(url, (200, "image/jpeg", 650_000))
+p._head = fake_head
+
 # ---- checks before any call ----
 calls.clear()
 out = run(p._article({"title": "T", "paragraphs": ["a"], "cover": "attachments/c.jpg"}))
@@ -82,10 +87,36 @@ script["create"] = [{"error": -201, "message": "create media fail.Too many faile
 out = run(p._article({"title": "Hi", "paragraphs": ["a"], "cover": COVER}))
 check("Zalo lock is explained", out.startswith("ERROR") and "chờ vài phút" in out)
 
+# ---- image check: Zalo fails the post at verify (-200 exchangeToken) on PNG or big images ----
+PNG = "https://cdn.example/b.png"
+heads[PNG] = (200, "image/png", 2_400_000)
+calls.clear()
+out = run(p._article({"title": "Hi", "paragraphs": ["a"], "cover": COVER, "images": [PNG]}))
+check("article: a PNG body image is refused before Zalo is called", out.startswith("ERROR") and "b.png" in out and "JPG" in out and not calls)
+BIG = "https://cdn.example/big.jpg"
+heads[BIG] = (200, "image/jpeg", 1_800_000)
+out = run(p._article({"title": "Hi", "paragraphs": ["a"], "cover": BIG}))
+check("article: a JPEG over 1 MB is refused", out.startswith("ERROR") and "1.8 MB" in out and not calls)
+GONE = "https://cdn.example/gone.jpg"
+heads[GONE] = (404, "text/html", None)
+out = run(p._article({"title": "Hi", "paragraphs": ["a"], "cover": GONE}))
+check("article: a dead link is refused", out.startswith("ERROR") and "404" in out and not calls)
+async def boom(url): raise OSError("offline")
+p._head = boom
+script.update({"create": [{"error": 0, "data": {"token": "t3"}}], "verify": [{"error": 0, "data": {"id": "A3"}}]})
+out = json.loads(run(p._article({"title": "Hi", "paragraphs": ["a"], "cover": COVER})))
+check("article: an unreachable HEAD does not block (Zalo may still reach it)", out["id"] == "A3")
+p._head = fake_head
+check("exchangeToken error points at the image fix",
+      "JPG dưới 1 MB" in p._zerr({"error": -200, "message": "Upload media failed:Internal error processing exchangeToken"}))
+
 # ---- video ----
 vault = Path(tempfile.mkdtemp()); (vault / "v.mp4").write_bytes(b"0000")
 outside = Path(tempfile.mkdtemp()) / "x.mp4"; outside.write_bytes(b"1")
 cctx = types.SimpleNamespace(vault_root=str(vault))
+calls.clear()
+out = run(p._video({"title": "V", "video": "v.mp4", "cover": PNG}, cctx))
+check("video: PNG avatar refused before the upload", out.startswith("ERROR") and "b.png" in out and not calls)
 calls.clear()
 out = run(p._video({"title": "V", "video": str(outside), "cover": COVER}, cctx))
 check("video outside the vault is refused", out.startswith("ERROR") and not any(e == "upload_video/preparevideo" for _, e, _ in calls))
